@@ -30,7 +30,7 @@ jobs:
           for key in ("name", "version"):
               if not data.get(key):
                   sys.exit(f"Missing required field in plugin.json: {key}")
-          print(f"plugin.json OK: {data[\"name\"]} v{data[\"version\"]}")
+          print("plugin.json OK:", data["name"], "v" + data["version"])
           '
 
       - name: Compile bundled Python scripts
