@@ -1,0 +1,8 @@
+{
+  "name": "agy-skills",
+  "version": "1.0.0",
+  "description": "Engineering, architecture, security, testing, and language/framework best-practice Agent Skills for Antigravity CLI.",
+  "author": "codemajin",
+  "homepage": "https://github.com/codemajin/agy-skills",
+  "repository": "https://github.com/codemajin/agy-skills"
+}

@@ -1,0 +1,15 @@
+// effective-typescript: Node.js 24+ app running .ts directly (type stripping). tsc performs type checking only. If emitting with tsc, remove noEmit and allowImportingTsExtensions, and set rewriteRelativeImportExtensions / rootDir / outDir.
+{
+  "$schema": "https://json.schemastore.org/tsconfig",
+  "extends": "./base.json",
+  "compilerOptions": {
+    "target": "esnext",
+    "lib": ["esnext"],
+    "module": "nodenext",
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
+    "types": ["node"]
+  },
+  "include": ["src"]
+}

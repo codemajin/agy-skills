@@ -1,0 +1,16 @@
+// effective-typescript: Browser app built with a bundler (Vite / webpack / Next, etc.). tsc performs type checking only.
+{
+  "$schema": "https://json.schemastore.org/tsconfig",
+  "extends": "./base.json",
+  "compilerOptions": {
+    "target": "es2022",
+    "lib": ["es2024", "dom"],
+    "module": "preserve",
+    "moduleResolution": "bundler",
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "jsx": "react-jsx", // React; use "preserve" for Vue
+    "types": ["vite/client"] // Replace with your bundler's ambient types if not using Vite
+  },
+  "include": ["src"]
+}

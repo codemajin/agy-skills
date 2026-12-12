@@ -1,0 +1,303 @@
+# OpenAPI 3.1 Starter Template (web-api-design skill)
+# Usage: Replace <...> placeholders and adapt the example `orders` resource to your domain.
+# Includes: Problem Details (RFC 9457), cursor-based pagination, OAuth2 scopes,
+#           Idempotency-Key (IETF draft — document the adopted revision), ETag/If-Match, 429 + Retry-After
+openapi: 3.1.0
+info:
+  title: <API Name>
+  version: 1.0.0
+  contact:
+    name: <Owning Team>
+    url: https://developer.example.com/support
+  description: |
+    - Errors are returned as `application/problem+json` (RFC 9457).
+    - Clients must ignore unknown fields and unknown enum values (new values may be added over time).
+    - `Idempotency-Key` follows `draft-ietf-httpapi-idempotency-key-header-08` (IETF draft, not a finalized RFC).
+servers:
+  - url: https://api.example.com/v1        # Do not include non-production URLs in public specs
+    x-internal: false                       # Intended audience (OWASP API9: Inventory Management)
+security:
+  - oauth2: []
+tags:
+  - name: orders
+paths:
+  /orders:
+    get:
+      operationId: listOrders
+      tags: [orders]
+      summary: List orders
+      description: Returns orders visible to the caller, ordered newest first.
+      security:
+        - oauth2: [orders.read]
+      parameters:
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/PageToken'
+      responses:
+        '200':
+          description: OK
+          headers:
+            RateLimit: { $ref: '#/components/headers/RateLimit' }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Order' }
+                    maxItems: 100
+                  next_page_token:
+                    type: string
+                    maxLength: 512
+                    pattern: '^[A-Za-z0-9_-]+$'
+                    description: Opaque token for the next page. Omitted on the final page.
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/ServerError' }
+        default: { $ref: '#/components/responses/ServerError' }
+    post:
+      operationId: createOrder
+      tags: [orders]
+      summary: Create an order
+      description: Creates a new order. Retrying with the same `Idempotency-Key` replays the original response.
+      security:
+        - oauth2: [orders.write]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OrderCreate' }
+      responses:
+        '201':
+          description: Created
+          headers:
+            RateLimit: { $ref: '#/components/headers/RateLimit' }
+            Location: { $ref: '#/components/headers/Location' }
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Order' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '413': { $ref: '#/components/responses/Problem' }
+        '415': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/ServerError' }
+        default: { $ref: '#/components/responses/ServerError' }
+  /orders/{order_id}:
+    parameters:
+      - $ref: '#/components/parameters/OrderId'
+    get:
+      operationId: getOrder
+      tags: [orders]
+      summary: Get an order
+      description: Returns 404 both when the order does not exist and when it is not visible to the caller.
+      security:
+        - oauth2: [orders.read]
+      responses:
+        '200':
+          description: OK
+          headers:
+            RateLimit: { $ref: '#/components/headers/RateLimit' }
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Order' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/ServerError' }
+        default: { $ref: '#/components/responses/ServerError' }
+  /orders/{order_id}:cancel:
+    parameters:
+      - $ref: '#/components/parameters/OrderId'
+    post:
+      operationId: cancelOrder
+      tags: [orders]
+      summary: Cancel an order
+      description: Custom operation. Returns 409 if the order is not in a cancellable state (adjust states to match your domain). Returns 412 if `If-Match` does not match the current version.
+      security:
+        - oauth2: [orders.write]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - name: If-Match
+          in: header
+          required: false
+          schema: { type: string, maxLength: 128, pattern: '^(W/)?"[^"]*"$' }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                reason: { type: string, maxLength: 500, pattern: '^[^\u0000-\u001f]*$' }
+      responses:
+        '200':
+          description: OK
+          headers:
+            RateLimit: { $ref: '#/components/headers/RateLimit' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Order' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/ServerError' }
+        default: { $ref: '#/components/responses/ServerError' }
+components:
+  securitySchemes:
+    oauth2:
+      type: oauth2
+      description: |
+        OAuth 2.0 (RFC 9700 compliant). Access tokens are JWTs (validated per RFC8725 BCP) with a 5-minute TTL.
+        Use Client Credentials for server-to-server calls, and Authorization Code + PKCE (S256) when acting on behalf of a user.
+      flows:
+        clientCredentials:
+          tokenUrl: https://auth.example.com/token
+          scopes:
+            orders.read: Read orders
+            orders.write: Create and modify orders
+        authorizationCode:
+          authorizationUrl: https://auth.example.com/authorize
+          tokenUrl: https://auth.example.com/token
+          refreshUrl: https://auth.example.com/token
+          scopes:
+            orders.read: Read orders
+            orders.write: Create and modify orders
+  parameters:
+    OrderId:
+      name: order_id
+      in: path
+      required: true
+      schema: { type: string, maxLength: 64, pattern: '^[A-Za-z0-9_-]+$' }
+    PageSize:
+      name: page_size
+      in: query
+      description: Default 20, maximum 100. Out-of-range values return 400 (matches schema `maximum`; if clamping instead, remove `maximum` and document the clamping behavior).
+      schema: { type: integer, format: int32, minimum: 1, maximum: 100, default: 20 }
+    PageToken:
+      name: page_token
+      in: query
+      description: '`next_page_token` from the previous response. Opaque; do not parse or construct.'
+      schema: { type: string, maxLength: 512, pattern: '^[A-Za-z0-9_-]*$' }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: |
+        UUID. Retrying with the same key and identical payload replays the previous result.
+        Different payload returns 422; in-flight request returns 409.
+        Keys are retained for 24 hours. (Follows IETF draft -08.)
+      schema: { type: string, format: uuid, maxLength: 36 }
+  headers:
+    RetryAfter:
+      description: Seconds to wait before retrying
+      schema: { type: integer, format: int32, minimum: 0, maximum: 86400 }
+    RateLimit:
+      description: Remaining quota (`draft-ietf-httpapi-ratelimit-headers`, not an RFC; e.g., `"default";r=42;t=30`)
+      schema: { type: string, maxLength: 256, pattern: '^[ -~]*$' }
+    ETag:
+      description: Entity tag. Send back in `If-Match` when updating.
+      schema: { type: string, maxLength: 128, pattern: '^(W/)?"[^"]*"$' }
+    Location:
+      description: URI of the created resource
+      schema: { type: string, format: uri-reference, maxLength: 2048 }
+  responses:
+    Problem:
+      description: Error (RFC 9457)
+      headers:
+        RateLimit: { $ref: '#/components/headers/RateLimit' }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Unauthorized:
+      description: Authentication required
+      headers:
+        RateLimit: { $ref: '#/components/headers/RateLimit' }
+        WWW-Authenticate:
+          description: 'Required by RFC 9110 §15.5.2. Example: Bearer realm="api", error="invalid_token"'
+          schema: { type: string, maxLength: 512, pattern: '^[ -~]+$' }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    TooManyRequests:
+      description: Rate limit exceeded
+      headers:
+        RateLimit: { $ref: '#/components/headers/RateLimit' }
+        Retry-After: { $ref: '#/components/headers/RetryAfter' }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    ServerError:
+      description: Server error. Internal details are omitted; use `instance` as a support correlation ID.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+  schemas:
+    Problem:
+      type: object
+      description: RFC 9457 Problem Details. Clients must ignore unknown extension members.
+      properties:
+        type: { type: string, format: uri-reference, maxLength: 2048, default: 'about:blank' }
+        title: { type: string, maxLength: 256, pattern: '^[^\u0000-\u001f]*$' }
+        status: { type: integer, format: int32, minimum: 100, maximum: 599 }
+        detail: { type: string, maxLength: 2048, pattern: '^[^\u0000-\u001f]*$' }
+        instance: { type: string, format: uri-reference, maxLength: 2048 }
+        code: { type: string, maxLength: 64, pattern: '^[A-Z][A-Z0-9_]*$', description: Stable machine-readable identifier }
+        errors:
+          type: array
+          maxItems: 100
+          items:
+            type: object
+            properties:
+              pointer: { type: string, maxLength: 512, pattern: '^(/.*)?$', description: JSON Pointer (RFC 6901) }
+              detail: { type: string, maxLength: 1024, pattern: '^[^\u0000-\u001f]*$' }
+    Money:
+      type: object
+      required: [amount, currency]
+      properties:
+        amount: { type: string, maxLength: 32, pattern: '^-?[0-9]+(\.[0-9]+)?$', description: Decimal string }
+        currency: { type: string, maxLength: 3, pattern: '^[A-Z]{3}$', description: ISO 4217 }
+    OrderItemInput:
+      type: object
+      additionalProperties: false
+      required: [sku, quantity]
+      properties:
+        sku: { type: string, maxLength: 64, pattern: '^[A-Za-z0-9_-]+$' }
+        quantity: { type: integer, format: int32, minimum: 1, maximum: 999 }
+    OrderCreate:
+      type: object
+      additionalProperties: false
+      required: [items]
+      description: Exclude server-assigned fields (`id`, `status`, `customer_id`, `total`, `created_at`).
+      properties:
+        items:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items: { $ref: '#/components/schemas/OrderItemInput' }
+        note: { type: string, maxLength: 500, pattern: '^[^\u0000-\u0008]*$' }
+    Order:
+      type: object
+      required: [id, status, total, created_at]
+      properties:
+        id: { type: string, maxLength: 64, pattern: '^[A-Za-z0-9_-]+$' }
+        status:
+          type: string
+          description: New values may be added over time. Treat unknown values as "other".
+          enum: [PAID, SHIPPED, CANCELLED]
+        total: { $ref: '#/components/schemas/Money' }
+        created_at: { type: string, format: date-time, maxLength: 32 }

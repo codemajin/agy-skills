@@ -1,0 +1,64 @@
+# Library (PyPI) pyproject.toml template (effective-python Items 73-78)
+# Include an empty `src/mylib/py.typed` marker to expose type annotations, plus a LICENSE file.
+[build-system]
+requires = ["uv_build>=0.13,<0.14"]          # For hatchling: ["hatchling>=1.27"] / "hatchling.build"
+build-backend = "uv_build"
+
+[project]
+name = "mylib"
+version = "0.1.0"
+description = "One-line description"
+readme = "README.md"
+requires-python = ">=3.12"                   # Do not set an upper bound
+license = "MIT"                              # SPDX expression (PEP 639)
+license-files = ["LICENSE"]
+authors = [{ name = "Your Name" }]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Typing :: Typed",
+]
+dependencies = [
+    # Specify lower bounds only: "httpx>=0.28"
+]
+
+[project.optional-dependencies]
+# User-facing optional extras only; put dev tools in [dependency-groups]
+# yaml = ["pyyaml>=6"]
+
+[project.urls]
+Homepage = "https://example.invalid/mylib"
+Source = "https://example.invalid/mylib/src"
+Changelog = "https://example.invalid/mylib/changelog"
+
+[dependency-groups]
+dev = [
+    "pytest>=9",
+    "ruff>=0.17",
+    "mypy>=1.18",
+]
+
+[tool.uv]
+exclude-newer = "3d"
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "B", "UP", "SIM", "I", "S", "PERF", "ASYNC", "DTZ", "PTH", "RUF", "PT", "LOG", "G", "D417"]
+
+# Uncomment if the codebase contains full-width/CJK punctuation to avoid ambiguous-character warnings:
+# ignore = ["RUF001", "RUF002", "RUF003"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101"]
+
+[tool.mypy]
+strict = true
+
+[tool.pytest.ini_options]
+addopts = ["--import-mode=importlib", "-ra", "--strict-markers"]
+testpaths = ["tests"]
+filterwarnings = ["error"]

@@ -1,0 +1,22 @@
+# Example .spectral.yaml (web-api-design skill). Place at the project root as .spectral.yaml.
+extends:
+  - spectral:oas
+  - "@stoplight/spectral-owasp-ruleset"     # v2.x = OWASP API Security Top 10 2023
+rules:
+  # For server-to-server APIs not called cross-origin from browsers, omitting CORS headers is the secure behavior (OWASP REST Security CS).
+  # If browsers call this API cross-origin, remove this line and define Access-Control-Allow-Origin.
+  owasp:api8:2023-define-cors-origin: off
+  # False-positives on query parameters whose name contains "token" (e.g., page_token).
+  # Disable only after verifying page_token is not a credential. If a real token is in the URL, fix it instead.
+  owasp:api2:2023-no-credentials-in-url: off
+overrides:
+  # Note 1: `files` paths are resolved relative to the directory containing this ruleset file.
+  #         Place .spectral.yaml at the repo root with spec files underneath so the glob matches.
+  # Note 2: "oauth2" in the JSON Pointer is the securitySchemes key. Update it if you rename the scheme (otherwise the override silently stops matching).
+  # The OAuth client credentials flow does not issue refresh tokens (RFC 6749 §4.4.3), so
+  # "no refreshUrl = long-lived token" does not apply to this flow.
+  # Document short access-token TTLs in the security scheme's description.
+  - files:
+      - "**/*.yaml#/components/securitySchemes/oauth2/flows/clientCredentials"
+    rules:
+      owasp:api2:2023-short-lived-access-tokens: off

@@ -1,0 +1,33 @@
+# Terraform (based on HashiCorp Style Guide recommendations)
+# Commit .terraform.lock.hcl (do not ignore it here)
+
+# Local provider and module cache
+.terraform/
+
+# State and backups (may contain secrets; VCS cannot provide state locking)
+*.tfstate
+*.tfstate.*
+.terraform.tfstate.lock.info
+
+# Saved plan files (may contain secrets)
+*.tfplan
+tfplan
+*.plan
+
+# Variable files containing secrets (non-secret terraform.tfvars may be committed)
+*.secret.tfvars
+*.auto.tfvars.json
+
+# Crash logs
+crash.log
+crash.*.log
+
+# Override files (local use only)
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+
+# CLI configuration
+.terraformrc
+terraform.rc

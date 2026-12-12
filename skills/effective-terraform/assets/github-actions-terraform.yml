@@ -1,0 +1,137 @@
+# Terraform CI/CD Template (GitHub Actions + AWS OIDC)
+# - PR: checks -> plan (read-only role)
+# - Push to main: checks -> plan -> environment approval -> apply saved plan (write role)
+# Replace before use:
+#   <SHA>            : 40-character commit SHA for each action (pin by SHA, not tag; document version in trailing comment)
+#   <PLAN_ROLE_ARN>  : Role for plan (restrict trust policy `sub` to PRs / branches)
+#   <APPLY_ROLE_ARN> : Role for apply (restrict trust policy `sub` to environment:production and ref refs/heads/main)
+#   TF_DIR           : Target root module. If you have multiple states, turn this into a reusable workflow
+#                      (`workflow_call`) and define ordering in the caller (references/testing-and-ci.md "5. CI Pipeline")
+#   terraform_version: Match `required_version` and the team's CLI version
+name: terraform
+
+on:
+  pull_request:
+    paths: ["infra/**"]
+  push:
+    branches: [main]
+    paths: ["infra/**"]
+
+permissions:
+  contents: read
+
+env:
+  TF_DIR: infra/app/environments/prod
+  TF_IN_AUTOMATION: "true"
+  TF_INPUT: "false"
+
+# Prevent concurrent runs against the same state
+concurrency:
+  group: terraform-${{ github.workflow }}-infra-app-prod
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write        # Obtain OIDC token (not a resource write permission)
+      pull-requests: write   # For posting plan summaries; remove if unused
+    defaults:
+      run:
+        working-directory: ${{ env.TF_DIR }}
+    steps:
+      - uses: actions/checkout@<SHA> # v4
+        with:
+          persist-credentials: false
+
+      - uses: hashicorp/setup-terraform@<SHA> # v3
+        with:
+          terraform_version: "1.17.1"   # Match team CLI and required_version
+          terraform_wrapper: false
+
+      - uses: aws-actions/configure-aws-credentials@<SHA> # v4
+        with:
+          role-to-assume: <PLAN_ROLE_ARN>
+          role-session-name: gha-plan-${{ github.run_id }}
+          aws-region: ap-northeast-1
+
+      - name: fmt
+        run: terraform fmt -check -recursive
+
+      - name: init
+        run: terraform init -lockfile=readonly
+
+      - name: validate
+        run: terraform validate
+
+      # Run tflint / trivy / checkov via setup actions or a pre-installed runner
+      - name: lint and scan
+        run: |
+          tflint --init && tflint --recursive
+          trivy config --exit-code 1 .
+
+      - name: test
+        run: terraform test
+
+      - name: plan
+        run: |
+          set +e
+          terraform plan -out=tfplan -detailed-exitcode
+          code=$?
+          set -e
+          if [ "$code" -eq 1 ]; then exit 1; fi
+          terraform show -no-color tfplan > plan.txt
+          echo "destroy/replace count:"
+          terraform show -json tfplan | jq '[.resource_changes[] | select(.change.actions | index("delete"))] | length'
+
+      # Policy check (e.g., evaluate plan JSON with conftest)
+      # - name: policy
+      #   run: terraform show -json tfplan > plan.json && conftest test plan.json
+
+      - name: upload plan
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@<SHA> # v4
+        with:
+          name: tfplan
+          path: ${{ env.TF_DIR }}/tfplan
+          retention-days: 1   # Keep short because plans may contain sensitive values
+
+  apply:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: plan
+    runs-on: ubuntu-latest
+    environment: production   # Environment configured with required reviewers and branch protection
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: ${{ env.TF_DIR }}
+    steps:
+      - uses: actions/checkout@<SHA> # v4
+        with:
+          persist-credentials: false
+
+      - uses: hashicorp/setup-terraform@<SHA> # v3
+        with:
+          terraform_version: "1.17.1"
+          terraform_wrapper: false
+
+      - uses: aws-actions/configure-aws-credentials@<SHA> # v4
+        with:
+          role-to-assume: <APPLY_ROLE_ARN>
+          role-session-name: gha-apply-${{ github.run_id }}
+          aws-region: ap-northeast-1
+
+      - uses: actions/download-artifact@<SHA> # v4
+        with:
+          name: tfplan
+          path: ${{ env.TF_DIR }}
+
+      - name: init
+        run: terraform init -lockfile=readonly
+
+      # Apply only the exact changes reviewed during approval
+      - name: apply
+        run: terraform apply -auto-approve tfplan

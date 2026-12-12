@@ -1,0 +1,91 @@
+<!doctype html>
+<!--
+  effective-html: Page skeleton template
+  - Replace template variable `csp_nonce` with a per-response nonce generated on the server
+    (CSPRNG, >= 128 bits, base64-encoded).
+  - Send CSP via HTTP header whenever possible (`frame-ancestors`, `report-uri`, and `sandbox` do not work in <meta>):
+      Content-Security-Policy: script-src 'nonce-<NONCE>' 'strict-dynamic'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'
+  - For static hosting where per-response nonces cannot be issued, use inline script hashes ('sha256-...').
+  - Remove optional sections (preload, speculation rules, JSON-LD) if not needed.
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Page Title | Site Name</title>
+  <meta name="description" content="Concise 1-2 sentence summary of this page for search results.">
+  <link rel="canonical" href="https://example.com/page">
+
+  <!-- Preload the LCP image only when it is not discoverable in initial HTML (e.g., CSS background) -->
+  <!-- <link rel="preload" as="image" href="/img/hero-1200.avif" fetchpriority="high"> -->
+
+  <link rel="stylesheet" href="/css/site.css">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+
+  <!-- Load non-blocking scripts with defer or type="module" -->
+  <script type="module" src="/js/app.js" nonce="{{ csp_nonce }}"></script>
+
+  <!-- Structured data (non-executable data block; does not need a nonce) -->
+  <script type="application/ld+json">
+  {"@context": "https://schema.org", "@type": "WebPage", "name": "Page Title"}
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+
+  <header>
+    <a href="/" aria-label="Site Name Home"><img src="/img/logo.svg" alt="Site Name" width="120" height="32"></a>
+    <nav aria-label="Main">
+      <ul>
+        <li><a href="/products">Products</a></li>
+        <li><a href="/support">Support</a></li>
+      </ul>
+    </nav>
+    <search>
+      <form action="/search" method="get">
+        <label for="q">Search site</label>
+        <input id="q" name="q" type="search" enterkeyhint="search">
+        <button type="submit">Search</button>
+      </form>
+    </search>
+  </header>
+
+  <main id="main">
+    <h1>Main Page Heading</h1>
+
+    <!-- LCP candidate: never lazy-load. Limit fetchpriority="high" to 1-2 assets. Set width/height to prevent CLS -->
+    <img src="/img/hero-800.avif"
+         srcset="/img/hero-400.avif 400w, /img/hero-800.avif 800w, /img/hero-1600.avif 1600w"
+         sizes="(max-width: 48rem) 100vw, 50vw"
+         width="800" height="450" fetchpriority="high" alt="(Describe what the image conveys)">
+
+    <section aria-labelledby="sec-1">
+      <h2 id="sec-1">Section Heading</h2>
+      <p>Body text.</p>
+      <!-- Below-the-fold images use loading="lazy" -->
+      <img src="/img/detail.avif" width="640" height="360" loading="lazy" decoding="async" alt="(Description)">
+    </section>
+  </main>
+
+  <footer>
+    <p><small>&copy; 2026 Site Name</small></p>
+  </footer>
+
+  <!-- Optional: prefetch same-origin links with moderate eagerness (~200ms hover on desktop, viewport heuristics on mobile).
+       (Limited availability; unsupported browsers safely ignore this block.)
+       Always exclude state-changing GET endpoints (logout, add-to-cart, language switch, etc.). -->
+  <script type="speculationrules" nonce="{{ csp_nonce }}">
+  {
+    "prefetch": [{
+      "where": {"and": [
+        {"href_matches": "/*"},
+        {"not": {"href_matches": "/logout"}},
+        {"not": {"href_matches": "/*\\?*(^|&)add-to-cart=*"}},
+        {"not": {"selector_matches": ".no-prefetch, [rel~=nofollow]"}}
+      ]},
+      "eagerness": "moderate"
+    }]
+  }
+  </script>
+</body>
+</html>

@@ -1,0 +1,25 @@
+[project]
+name = "app"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi[standard]>=0.162",  # CLI, uvicorn, httpx, python-multipart, pydantic-settings, OTel SDK
+    "sqlmodel>=0.0.48",
+]
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.14"]
+
+# App entrypoint discovered by `fastapi dev` / `fastapi run` / VS Code extension (Item 5)
+[tool.fastapi]
+entrypoint = "app.main:app"
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+# FAST: FastAPI rules, ASYNC: blocking calls inside async functions (Items 26, 51)
+extend-select = ["FAST", "ASYNC", "B", "UP", "I"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
