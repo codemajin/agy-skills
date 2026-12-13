@@ -18,7 +18,7 @@ Local directories `issues/` and `research/` are gitignored; do not commit them o
 - Put repo-maintenance tooling, review rules, internal skills, subagents, and hooks under `.agents/`.
 - **Do not** create top-level `AGENTS.md`, `GEMINI.md`, `rules/`, `hooks.json`, `agents/`, or `mcp_config.json` at the repo root:
   - Top-level `rules/`, `hooks.json`, `agents/`, and `mcp_config.json` are bundled into the distributed plugin.
-  - Top-level `AGENTS.md` triggers a `never loaded` warning in `agy plugin validate --strict` because the repo root is a plugin directory (`plugin.json`). Keeping this file at `.agents/AGENTS.md` keeps it repo-internal, auto-loaded by Antigravity CLI, and clean under `--strict`.
+  - Top-level `AGENTS.md` / `GEMINI.md` triggers a `never loaded` warning in `agy plugin validate --strict` because the repo root is a plugin directory (`plugin.json`). Keeping this file at `.agents/AGENTS.md` keeps it repo-internal, auto-loaded by Antigravity CLI, and clean under `--strict`.
 
 ## Antigravity CLI Constraints
 
@@ -28,7 +28,7 @@ Local directories `issues/` and `research/` are gitignored; do not commit them o
 
 ## Required Verification
 
-Run the checks matching `.github/workflows/validate.yml` before finishing changes:
+Run local Antigravity plugin validation and the checks matching `.github/workflows/validate.yml` before finishing changes:
 
 1. **Plugin validation** (always run when changing `plugin.json`, `skills/`, or `.agents/`):
    ```bash
