@@ -5,7 +5,6 @@
 ## Key Changes
 
 <!-- List the main changes made in this PR. -->
-- 
 
 ## Related Issue(s)
 
@@ -15,9 +14,9 @@ Closes #
 ## Verification & Results
 
 <!-- Record the commands executed and their observed outcomes. -->
-- [ ] `agy plugin validate --strict` —
-- [ ] `python3 skills/effective-skills/scripts/check_skill.py skills/<skill-name> --target antigravity` — *(if applicable)*
-- [ ] Python `py_compile` check on modified `skills/**/*.py` — *(if applicable)*
+- `agy plugin validate --strict`:
+- `python3 skills/effective-skills/scripts/check_skill.py skills/<skill-name> --target antigravity`: *(if applicable)*
+- Python `py_compile` check on modified `skills/**/*.py`: *(if applicable)*
 
 ## Checklist
 
