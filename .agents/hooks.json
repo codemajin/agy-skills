@@ -1,0 +1,16 @@
+{
+  "skill-edit-lint": {
+    "PostToolUse": [
+      {
+        "matcher": "^(write_file|edit_file)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 hooks/lint_skill_edit.py",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}

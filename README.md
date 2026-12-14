@@ -91,3 +91,23 @@ Run the bundled skill linter on individual skills:
 ```bash
 python3 skills/effective-skills/scripts/check_skill.py skills/<skill-name>
 ```
+
+### Edit-time skill checks
+
+Antigravity CLI 1.5.22 or later runs the workspace hook after successful skill edits. The native validator needs Python 3.10 or later on the hook's PATH. The hook keeps the tool's original result and appends any findings. It checks an edited `SKILL.md` with the native Python validator and compiles edited skill scripts in memory to check syntax.
+
+Optional tools are discovered on the hook's PATH. LintLang adds an independent YAML parse and H1 routing checks for `SKILL.md`, including when the native checker uses its standard-library fallback. rumdl checks the edited Markdown file with `.agents/rumdl.toml`.
+
+```bash
+uv tool install lintlang==0.10.0
+uv tool install rumdl==0.4.2
+```
+
+Restart Antigravity after adding a tool to PATH. Open `/hooks` to check that `skill-edit-lint` is loaded. The same tools can also be run after editing outside Antigravity.
+
+```bash
+python3 skills/effective-skills/scripts/check_skill.py skills/effective-skills --target antigravity
+lintlang scan skills/effective-skills/SKILL.md --patterns H1 --fail-on fail
+rumdl check --config .agents/rumdl.toml skills/effective-skills/SKILL.md
+python3 -m unittest discover -s .agents/hooks
+```

@@ -1,0 +1,4 @@
+[global]
+# Keep compact skill formatting, fenced examples, and wide tables readable.
+disable = ["MD013", "MD022", "MD031", "MD032", "MD041", "MD060"]
+cache = false
