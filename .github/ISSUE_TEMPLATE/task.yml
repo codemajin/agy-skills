@@ -1,0 +1,60 @@
+name: Task
+description: Plan a scoped task such as maintenance, documentation, harness updates, or general improvements.
+body:
+  - type: textarea
+    id: background
+    attributes:
+      label: Background & Problem
+      description: Explain the context and the problem or gap this task addresses.
+      placeholder: |
+        - Current state or pain point
+        - Why this change is needed now
+    validations:
+      required: true
+
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal (Acceptance Criteria)
+      description: Define clear, verifiable acceptance criteria for when this task is complete.
+      placeholder: |
+        - [ ] Criterion 1
+        - [ ] Criterion 2
+    validations:
+      required: true
+
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope (In Scope / Out of Scope)
+      description: Clarify what is included in this task and what is explicitly excluded.
+      placeholder: |
+        ### In Scope
+        - [ ] Item 1
+
+        ### Out of Scope
+        - Item explicitly deferred or handled elsewhere
+    validations:
+      required: true
+
+  - type: textarea
+    id: notes
+    attributes:
+      label: Assumptions, Constraints & Technical Notes (Optional)
+      description: Note dependencies, Antigravity CLI constraints, design trade-offs, or implementation hints.
+      placeholder: |
+        - Dependencies: None
+        - Constraints or technical considerations
+    validations:
+      required: false
+
+  - type: textarea
+    id: references
+    attributes:
+      label: References & Links (Optional)
+      description: Link related issues, PRs, docs, or specifications.
+      placeholder: |
+        - Related issues / PRs:
+        - Docs / Specs:
+    validations:
+      required: false

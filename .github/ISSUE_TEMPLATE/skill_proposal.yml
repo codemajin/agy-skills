@@ -1,0 +1,85 @@
+name: Skill Proposal
+description: Propose a new public skill under skills/ or an enhancement to an existing skill.
+title: "[Skill]: "
+labels:
+  - enhancement
+body:
+  - type: dropdown
+    id: change_type
+    attributes:
+      label: Change Type
+      description: Is this a brand-new skill or an enhancement to an existing one?
+      options:
+        - New skill
+        - Improve existing skill
+    validations:
+      required: true
+
+  - type: input
+    id: skill_name
+    attributes:
+      label: Target Skill Name
+      description: Lowercase, hyphenated directory name under skills/ (e.g., effective-skills).
+      placeholder: my-new-skill
+    validations:
+      required: true
+
+  - type: textarea
+    id: background
+    attributes:
+      label: Background & Use Case
+      description: Describe what the skill does, when it should trigger, and why it is valuable for Antigravity CLI users.
+      placeholder: |
+        - Target user workflow and trigger conditions
+        - Problem solved or capability added
+    validations:
+      required: true
+
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal (Acceptance Criteria)
+      description: List verifiable criteria (including skill linter and plugin validation checks).
+      placeholder: |
+        - [ ] SKILL.md passes check_skill.py --target antigravity (SK007/SK009/SK021/SK033)
+        - [ ] agy plugin validate --strict passes
+        - [ ] README.md catalog table and skill count are updated (if adding/renaming)
+    validations:
+      required: true
+
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope (In Scope / Out of Scope)
+      description: Define boundaries for the skill, references, and bundled scripts.
+      placeholder: |
+        ### In Scope
+        - [ ] skills/<skill-name>/SKILL.md
+        - [ ] Optional references/ or scripts/
+
+        ### Out of Scope
+        - Unrelated skills or repository-internal .agents/ rules
+    validations:
+      required: true
+
+  - type: textarea
+    id: constraints
+    attributes:
+      label: Antigravity CLI Constraints & Technical Notes (Optional)
+      description: Note frontmatter constraints (name/description only), bundled script requirements, or external tool dependencies.
+      placeholder: |
+        - Any CLI/runtime requirements for bundled scripts
+        - Reference structure or design notes
+    validations:
+      required: false
+
+  - type: textarea
+    id: references
+    attributes:
+      label: References & Links (Optional)
+      description: Link related issues, docs, or inspiration sources.
+      placeholder: |
+        - Related issues / PRs:
+        - External docs:
+    validations:
+      required: false
