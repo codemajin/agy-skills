@@ -1,0 +1,80 @@
+name: Bug Report
+description: Report a bug in a bundled skill, helper script, plugin manifest, or CI workflow.
+title: "[Bug]: "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        > **Security vulnerabilities:** Please do not report security issues publicly. Use [GitHub Security Advisories](https://github.com/codemajin/agy-skills/security/advisories/new) instead (see `SECURITY.md`).
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Affected Component
+      description: Select the area where the bug occurs.
+      options:
+        - Public skill (skills/)
+        - Bundled script (skills/*/scripts/)
+        - Plugin manifest / packaging (plugin.json)
+        - CI / validation (.github/)
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: affected_target
+    attributes:
+      label: Affected Skill or File Path (Optional)
+      description: Name of the skill or relative file path if known.
+      placeholder: skills/effective-skills/scripts/check_skill.py
+    validations:
+      required: false
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: Bug Description
+      description: Provide a clear and concise description of the bug.
+      placeholder: Describe what went wrong.
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to Reproduce
+      description: Exact commands or steps needed to reproduce the issue.
+      placeholder: |
+        1. Run `...`
+        2. Observe the error
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected_actual
+    attributes:
+      label: Expected vs. Actual Behavior
+      description: Describe what you expected to happen and what actually happened.
+      placeholder: |
+        **Expected:**
+        - ...
+
+        **Actual:**
+        - ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment & Logs (Optional)
+      description: Include OS, Antigravity CLI version, Python version, and any relevant error output.
+      placeholder: |
+        - OS:
+        - Antigravity CLI version:
+        - Python version:
+        - Error output / logs:
+    validations:
+      required: false
