@@ -29,10 +29,10 @@ body:
       label: Scope (In Scope / Out of Scope)
       description: Clarify what is included in this task and what is explicitly excluded.
       placeholder: |
-        ### In Scope
+        #### In Scope
         - [ ] Item 1
 
-        ### Out of Scope
+        #### Out of Scope
         - Item explicitly deferred or handled elsewhere
     validations:
       required: true

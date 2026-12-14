@@ -41,7 +41,7 @@ body:
       label: Goal (Acceptance Criteria)
       description: List verifiable criteria (including skill linter and plugin validation checks).
       placeholder: |
-        - [ ] SKILL.md passes check_skill.py --target antigravity (SK007/SK009/SK021/SK033)
+        - [ ] skills/<skill-name> passes check_skill.py --target antigravity (SK007/SK009/SK021/SK033)
         - [ ] agy plugin validate --strict passes
         - [ ] README.md catalog table and skill count are updated (if adding/renaming)
     validations:
@@ -53,11 +53,11 @@ body:
       label: Scope (In Scope / Out of Scope)
       description: Define boundaries for the skill, references, and bundled scripts.
       placeholder: |
-        ### In Scope
+        #### In Scope
         - [ ] skills/<skill-name>/SKILL.md
         - [ ] Optional references/ or scripts/
 
-        ### Out of Scope
+        #### Out of Scope
         - Unrelated skills or repository-internal .agents/ rules
     validations:
       required: true

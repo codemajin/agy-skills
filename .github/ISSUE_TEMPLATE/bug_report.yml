@@ -4,6 +4,11 @@ title: "[Bug]: "
 labels:
   - bug
 body:
+  - type: markdown
+    attributes:
+      value: |
+        > **Security vulnerabilities:** Please do not report security issues publicly. Use [GitHub Security Advisories](https://github.com/codemajin/agy-skills/security/advisories/new) instead (see `SECURITY.md`).
+
   - type: dropdown
     id: component
     attributes:
