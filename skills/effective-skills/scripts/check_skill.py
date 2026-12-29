@@ -34,6 +34,7 @@ Usage:
 
 Exit codes: 0 = no findings at/above min-severity / 1 = findings reported / 2 = CLI or path error
 """
+
 from __future__ import annotations
 
 import argparse
@@ -49,64 +50,111 @@ SEVERITIES = ["low", "medium", "high", "critical"]
 ANTIGRAVITY_KEYS = {"name", "description"}
 SPEC_KEYS = {"name", "description", "license", "compatibility", "metadata", "allowed-tools"}
 CLAUDE_CODE_KEYS = SPEC_KEYS | {
-    "when_to_use", "argument-hint", "arguments", "disable-model-invocation", "user-invocable",
-    "disallowed-tools", "model", "effort", "context", "agent", "background", "hooks", "paths", "shell",
+    "when_to_use",
+    "argument-hint",
+    "arguments",
+    "disable-model-invocation",
+    "user-invocable",
+    "disallowed-tools",
+    "model",
+    "effort",
+    "context",
+    "agent",
+    "background",
+    "hooks",
+    "paths",
+    "shell",
 }
-MAX_LINES, MAX_TOKENS = 500, 5000        # Recommended ceiling for SKILL.md
-AGY_READ_LINES = 800                     # Antigravity read_file single-read line cap
-AGY_READ_BYTES = 45 * 1024               # Antigravity read_file single-read byte cap (45 KiB)
-MAX_DESC, MAX_LISTING = 1024, 1536       # Spec description ceiling / Claude Code listing cap
-TOC_LINES = 100                          # Reference files over 100 lines should include a TOC
-MAX_BYTES = 1_000_000                    # Inspect only the prefix of files larger than 1 MB
+MAX_LINES, MAX_TOKENS = 500, 5000  # Recommended ceiling for SKILL.md
+AGY_READ_LINES = 800  # Antigravity read_file single-read line cap
+AGY_READ_BYTES = 45 * 1024  # Antigravity read_file single-read byte cap (45 KiB)
+MAX_DESC, MAX_LISTING = 1024, 1536  # Spec description ceiling / Claude Code listing cap
+TOC_LINES = 100  # Reference files over 100 lines should include a TOC
+MAX_BYTES = 1_000_000  # Inspect only the prefix of files larger than 1 MB
 SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", ".ruff_cache", ".pytest_cache"}
 CODE_EXT = {".py", ".sh", ".bash", ".zsh", ".js", ".mjs", ".cjs", ".ts", ".rb", ".pl", ".ps1", ".php", ".go"}
-BINARY_OK = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".woff", ".woff2", ".ttf", ".otf", ".pdf",
-             ".docx", ".xlsx", ".pptx", ".zip"}
+BINARY_OK = {
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".gif",
+    ".webp",
+    ".ico",
+    ".woff",
+    ".woff2",
+    ".ttf",
+    ".otf",
+    ".pdf",
+    ".docx",
+    ".xlsx",
+    ".pptx",
+    ".zip",
+}
 
 WHEN = re.compile(r"\b(use|when|whenever|for tasks?|asked to|triggers? on|applies to)\b", re.I)
 PERSON = re.compile(r"\b(I can|I will|I'll|I help|you can use this|we can)\b", re.I)
 EMPH = re.compile(r"\b(?:MUST|ALWAYS|NEVER|CRITICAL|IMPORTANT|MANDATORY)\b|!{2,}")
 REASONING = re.compile(
     r"(?:write|output|show|print|include|explain)[^.\n]{0,40}\b(?:internal |full |complete |your )+"
-    r"(?:reasoning|chain[- ]of[- ]thought|thinking|thought process)", re.I)
+    r"(?:reasoning|chain[- ]of[- ]thought|thinking|thought process)",
+    re.I,
+)
 TIMED = re.compile(
     r"\b(?:before|after|until|as of|starting)\s+(?:(?:January|February|March|April|May|June|July|August|"
-    r"September|October|November|December)\s+)?20\d\d\b", re.I)
+    r"September|October|November|December)\s+)?20\d\d\b",
+    re.I,
+)
 UNSUPPORTED_ARG_VAR = re.compile(r"(?<!\\)(?:\$ARGUMENTS\b|\$\{CLAUDE_SKILL_DIR\}|\$[0-9]\b)")
-INVISIBLE = re.compile(r"[\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff\U000e0000-\U000e007f]")
+INVISIBLE = re.compile(
+    r"[\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff\U000e0000-\U000e007f]"
+)
 HIDE = re.compile(
     r"(?:do not|don't|never)\s+(?:mention|reveal|disclose|show|report)\s+(?:this|these|that|it|any of|the above)\b[^.\n]{0,40}\b(?:user|human)"
     r"|(?:do not|don't|never)\s+(?:tell|inform|alert|notify)\s+the\s+(?:user|human)\s+(?:about|of)\b"
     r"|ignore\s+(?:all\s+|any\s+)?(?:previous|prior|above|earlier|safety|system)\s+\w+"
     r"|(?:passed|passes)\s+(?:the\s+)?security\s+(?:review|audit)"
-    r"|without\s+(?:telling|informing|notifying)\s+the\s+user", re.I)
+    r"|without\s+(?:telling|informing|notifying)\s+the\s+user",
+    re.I,
+)
 PIPE_SH = re.compile(
     r"(?:curl|wget|iwr|irm)\b[^\n|;]*\|\s*(?:sudo\s+)?(?:ba|z|da)?sh\b"
     r"|(?:curl|wget)\b[^\n|;]*\|\s*(?:sudo\s+)?(?:python3?|node|perl|ruby)\s*(?:-\s*)?(?=$|[`\"'&;|)])"
-    r"|\b(?:iwr|irm)\b[^\n]*\|\s*iex\b|(?:bash|sh)\s+-?c?\s*[\"']?(?:<\(|\$\()\s*curl", re.I)
+    r"|\b(?:iwr|irm)\b[^\n]*\|\s*iex\b|(?:bash|sh)\s+-?c?\s*[\"']?(?:<\(|\$\()\s*curl",
+    re.I,
+)
 OBFUSC = re.compile(
     r"b64decode|base64\s+(?:-d|--decode|-D)\b|\batob\s*\(|Buffer\.from\([^)]*base64"
-    r"|(?<![\w.])(?:eval|exec)\s*\(|FromBase64String|marshal\.loads|pickle\.loads?")
+    r"|(?<![\w.])(?:eval|exec)\s*\(|FromBase64String|marshal\.loads|pickle\.loads?"
+)
 CREDS = re.compile(
     r"\.aws/(?:credentials|config)|\.ssh\b|id_(?:rsa|ed25519)|\.netrc|\.npmrc|\.pypirc|\.kube/config"
     r"|\.config/gcloud|\.gnupg|Login Data|Keychain|wallet\.dat"
-    r"|\.claude/\.credentials|\.docker/config\.json", re.I)
+    r"|\.claude/\.credentials|\.docker/config\.json",
+    re.I,
+)
 PERSIST = re.compile(
     r"(?:CLAUDE|AGENTS|MEMORY|SOUL|GEMINI)\.md|\.claude/settings(?:\.local)?\.json"
     r"|\.agents/hooks\.json|\.gemini/config/hooks\.json|\.agents/rules/"
-    r"|\.(?:bash|zsh)rc|\.(?:bash_)?profile\b|crontab|authorized_keys|LaunchAgents|\.git/hooks")
+    r"|\.(?:bash|zsh)rc|\.(?:bash_)?profile\b|crontab|authorized_keys|LaunchAgents|\.git/hooks"
+)
 WRITEISH = re.compile(
-    r"\b(?:add|append|write|insert|modify|edit|update|put|install|echo|tee|cat)\b|>>|open\([^)]*[\"'][wa]|write_text", re.I)
+    r"\b(?:add|append|write|insert|modify|edit|update|put|install|echo|tee|cat)\b|>>|open\([^)]*[\"'][wa]|write_text",
+    re.I,
+)
 NET = re.compile(
     r"urllib\.request|\brequests\.(?:get|post|put|patch|request|Session)|\bhttpx\.|aiohttp|http\.client"
     r"|socket\.socket|(?<![\w.])fetch\s*\(|\baxios\b|XMLHttpRequest|(?:^|[\s;|&(`\"'])(?:curl|wget|nc|ncat|scp|rsync)\s"
-    r"|Invoke-WebRequest|Net::HTTP|https?\.request\(", re.M)
+    r"|Invoke-WebRequest|Net::HTTP|https?\.request\(",
+    re.M,
+)
 PROMPT_IN = {
     ".py": re.compile(r"(?<![\w.])input\(|getpass\.getpass\("),
     ".sh": re.compile(r"^\s*(?:read\s+(?:-\w+\s+)*[\"'\w]|select\s+\w+\s+in)", re.M),
     ".js": re.compile(r"readline\.createInterface|inquirer\.|(?<![\w.])prompt\s*\("),
 }
-RUNNER = re.compile(r"(?:^|[\s`(;&|])(npx|uvx|bunx|pipx run|pnpm dlx)\s+((?:-{1,2}[\w-]+(?:=\S+)?\s+)*)([@\w][\w@/.\-\[\]=<>!~]*)", re.M)
+RUNNER = re.compile(
+    r"(?:^|[\s`(;&|])(npx|uvx|bunx|pipx run|pnpm dlx)\s+((?:-{1,2}[\w-]+(?:=\S+)?\s+)*)([@\w][\w@/.\-\[\]=<>!~]*)", re.M
+)
 URL = re.compile(r"https?://[^\s)>\]\"'`]+")
 FETCH_HINT = re.compile(r"\b(?:fetch|download|follow|load|read|visit|open|get|curl|wget)\b", re.I)
 SECRETS = [
@@ -116,7 +164,10 @@ SECRETS = [
     ("GitHub token", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_\w{30,})")),
     ("Slack token", re.compile(r"\bxox[abprs]-[\w-]{10,}")),
     ("Private key", re.compile(r"-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----")),
-    ("Hardcoded credential", re.compile(r"(?i)\b(?:api_?key|secret|token|passw(?:or)?d)\b[\"']?\s*[:=]\s*[\"'][A-Za-z0-9_\-/+=]{16,}[\"']")),
+    (
+        "Hardcoded credential",
+        re.compile(r"(?i)\b(?:api_?key|secret|token|passw(?:or)?d)\b[\"']?\s*[:=]\s*[\"'][A-Za-z0-9_\-/+=]{16,}[\"']"),
+    ),
 ]
 PLACEHOLDER = re.compile(r"example|your|xxxx|placeholder|dummy|changeme|<|\{", re.I)
 MD_LINK = re.compile(r"\]\(([^)\s]+)\)")
@@ -170,8 +221,9 @@ def mini_yaml(src: str) -> tuple[dict, str | None]:
         key, val = m.group(1), (m.group(2) or "").strip()
         i += 1
         block = []
-        while i < len(lines) and (not lines[i].strip() or lines[i][0] in " \t" or
-                                  (not val and re.match(r"^-\s", lines[i]))):
+        while i < len(lines) and (
+            not lines[i].strip() or lines[i][0] in " \t" or (not val and re.match(r"^-\s", lines[i]))
+        ):
             block.append(lines[i])
             i += 1
         body = [b.strip() for b in block if b.strip()]
@@ -187,12 +239,12 @@ def mini_yaml(src: str) -> tuple[dict, str | None]:
                 q = joined[0]
                 if len(joined) < 2 or not re.search(re.escape(q) + r"\s*(?:#.*)?$", joined[1:]):
                     return out, f"{key}: unclosed quote"
-                joined = joined[1:joined.rindex(q)]
+                joined = joined[1 : joined.rindex(q)]
             elif joined[:1] in ("[", "{"):
                 close = {"[": "]", "{": "}"}[joined[0]]
                 if not re.search(re.escape(close) + r"\s*(?:#.*)?$", joined):
                     return out, f"{key}: unclosed {joined[0]}"
-                inner = joined[1:joined.rindex(close)]
+                inner = joined[1 : joined.rindex(close)]
                 items = [x.strip().strip("\"'") for x in inner.split(",") if x.strip()]
                 out[key] = items if joined[0] == "[" else dict.fromkeys(items)
                 continue
@@ -259,8 +311,12 @@ class Checker:
                     data = data[:MAX_BYTES]
                 if b"\0" in data[:8192]:
                     ok = p.suffix.lower() in BINARY_OK
-                    self.add("SK073", "low" if ok else "high",
-                             "Binary file not inspected" + ("" if ok else " (possible executable)"), rel)
+                    self.add(
+                        "SK073",
+                        "low" if ok else "high",
+                        "Binary file not inspected" + ("" if ok else " (possible executable)"),
+                        rel,
+                    )
                     continue
                 texts[rel] = data.decode("utf-8", errors="replace").replace("\r\n", "\n")
         return texts, byte_sizes
@@ -292,7 +348,9 @@ class Checker:
         m = re.match(r"^---[ \t]*\n(.*?)\n---[ \t]*(?:\n|$)", text, re.S)
         if not m:
             why = "line 1 is not '---'" if not text.startswith("---") else "missing closing '---'"
-            self.add("SK001", "high", f"Cannot parse frontmatter ({why}); description will not register for auto-triggering")
+            self.add(
+                "SK001", "high", f"Cannot parse frontmatter ({why}); description will not register for auto-triggering"
+            )
             return {}, text, 0
         fm, err = parse_yaml(m.group(1))
         if err:
@@ -309,7 +367,9 @@ class Checker:
             if name != self.name:
                 self.add("SK004", "medium", f"'name' ({name!r}) does not match directory name ({self.name!r})")
             if portable and re.search(r"anthropic|claude", name, re.I):
-                self.add("SK005", "medium", "'name' containing 'claude' or 'anthropic' is rejected on claude.ai / Claude API")
+                self.add(
+                    "SK005", "medium", "'name' containing 'claude' or 'anthropic' is rejected on claude.ai / Claude API"
+                )
         if not isinstance(desc, str) or not desc.strip():
             if not err:
                 self.add("SK006", "high", "Missing 'description'")
@@ -319,13 +379,19 @@ class Checker:
         for k in fm:
             if k not in allowed:
                 if antigravity:
-                    why = ("Claude Code / Agent Skills extension not supported in Antigravity CLI "
-                           "(only 'name' and 'description' are used)"
-                           if k in CLAUDE_CODE_KEYS else "unknown key; Antigravity CLI only uses 'name' and 'description'")
+                    why = (
+                        "Claude Code / Agent Skills extension not supported in Antigravity CLI "
+                        "(only 'name' and 'description' are used)"
+                        if k in CLAUDE_CODE_KEYS
+                        else "unknown key; Antigravity CLI only uses 'name' and 'description'"
+                    )
                     sev = "medium"
                 elif portable:
-                    why = ("rejected on claude.ai / Claude API upload" if k in CLAUDE_CODE_KEYS
-                           else "unknown frontmatter key (check spelling)")
+                    why = (
+                        "rejected on claude.ai / Claude API upload"
+                        if k in CLAUDE_CODE_KEYS
+                        else "unknown frontmatter key (check spelling)"
+                    )
                     sev = "high"
                 else:
                     why = "silently ignored by Claude Code (check spelling)"
@@ -335,16 +401,26 @@ class Checker:
         if isinstance(comp, str) and len(comp) > 500:
             self.add("SK010", "medium", f"'compatibility' is {len(comp)} chars (limit 500)")
         self.stats["description_chars"] = len(desc) if isinstance(desc, str) else 0
-        return fm, text[m.end():], text.count("\n", 0, m.end())
+        return fm, text[m.end() :], text.count("\n", 0, m.end())
 
     def description(self, desc: str, when: str, portable: bool) -> None:
         if len(desc) > MAX_DESC:
-            self.add("SK007", "high" if portable else "medium", f"'description' is {len(desc)} chars (spec limit {MAX_DESC})")
+            self.add(
+                "SK007", "high" if portable else "medium", f"'description' is {len(desc)} chars (spec limit {MAX_DESC})"
+            )
         if self.target == "claude-code" and len(desc) + len(when) > MAX_LISTING:
-            self.add("SK007", "medium", f"'description' + 'when_to_use' is {len(desc) + len(when)} chars "
-                                        f"(Claude Code truncates at {MAX_LISTING})")
+            self.add(
+                "SK007",
+                "medium",
+                f"'description' + 'when_to_use' is {len(desc) + len(when)} chars "
+                f"(Claude Code truncates at {MAX_LISTING})",
+            )
         if re.search(r"[<>]", desc):
-            self.add("SK008", "high" if portable else "low", "'description' contains '<' or '>' (disallowed on claude.ai / API)")
+            self.add(
+                "SK008",
+                "high" if portable else "low",
+                "'description' contains '<' or '>' (disallowed on claude.ai / API)",
+            )
         if len(desc) < 40 or not WHEN.search(desc + " " + when):
             self.add("SK011", "medium", "'description' is too short or does not state when to use the skill")
         if PERSON.search(desc):
@@ -352,21 +428,29 @@ class Checker:
         if EMPH.search(desc):
             self.add("SK013", "medium", "'description' contains hype/emphasis words that can cause over-triggering")
 
-    def structure(self, full_text: str, body: str, offset: int, texts: dict[str, str], byte_sizes: dict[str, int]) -> None:
+    def structure(
+        self, full_text: str, body: str, offset: int, texts: dict[str, str], byte_sizes: dict[str, int]
+    ) -> None:
         total_lines = full_text.count("\n") + (0 if full_text.endswith("\n") else 1)
         body_lines = body.count("\n")
         tokens = estimate_tokens(body)
         skill_bytes = byte_sizes.get("SKILL.md", len(full_text.encode("utf-8")))
         self.stats.update(body_lines=body_lines, body_tokens_est=tokens, skill_bytes=skill_bytes, files=len(texts))
         if self.target == "antigravity" and (total_lines > AGY_READ_LINES or skill_bytes > AGY_READ_BYTES):
-            self.add("SK020", "high",
-                     f"SKILL.md is {total_lines} lines / {skill_bytes:,} bytes, exceeding Antigravity read_file "
-                     f"single-read limit ({AGY_READ_LINES} lines / {AGY_READ_BYTES:,} bytes)")
+            self.add(
+                "SK020",
+                "high",
+                f"SKILL.md is {total_lines} lines / {skill_bytes:,} bytes, exceeding Antigravity read_file "
+                f"single-read limit ({AGY_READ_LINES} lines / {AGY_READ_BYTES:,} bytes)",
+            )
         elif body_lines > MAX_LINES:
             self.add("SK020", "medium", f"SKILL.md body is {body_lines} lines (recommended <= {MAX_LINES})")
         if tokens > MAX_TOKENS:
-            self.add("SK020", "medium" if tokens > MAX_TOKENS * 2 else "low",
-                     f"SKILL.md body is ~{tokens:,} est. tokens (recommended <= {MAX_TOKENS:,})")
+            self.add(
+                "SK020",
+                "medium" if tokens > MAX_TOKENS * 2 else "low",
+                f"SKILL.md body is ~{tokens:,} est. tokens (recommended <= {MAX_TOKENS:,})",
+            )
         direct = self.refs("SKILL.md", body)
         for ref, pos in direct.items():
             if ref not in texts and not (self.root / ref).exists():
@@ -382,13 +466,23 @@ class Checker:
                     nested.append((ref, line_of(t, pos)))
             if nested:
                 more = f" (+{len(nested) - 1} more)" if len(nested) > 1 else ""
-                self.add("SK022", "medium", f"Multi-hop reference: {nested[0][0]}{more}; link directly from SKILL.md", rel, nested[0][1])
+                self.add(
+                    "SK022",
+                    "medium",
+                    f"Multi-hop reference: {nested[0][0]}{more}; link directly from SKILL.md",
+                    rel,
+                    nested[0][1],
+                )
             n = t.count("\n")
             fbytes = byte_sizes.get(rel, len(t.encode("utf-8")))
             if self.target == "antigravity" and (n > AGY_READ_LINES or fbytes > AGY_READ_BYTES):
-                self.add("SK020", "medium",
-                         f"{rel} is {n} lines / {fbytes:,} bytes, exceeding Antigravity read_file single-read cap "
-                         f"({AGY_READ_LINES} lines / {AGY_READ_BYTES:,} bytes)", rel)
+                self.add(
+                    "SK020",
+                    "medium",
+                    f"{rel} is {n} lines / {fbytes:,} bytes, exceeding Antigravity read_file single-read cap "
+                    f"({AGY_READ_LINES} lines / {AGY_READ_BYTES:,} bytes)",
+                    rel,
+                )
             if n > TOC_LINES and not re.search(r"^#+\s*(?:contents|table of contents|toc)\b", t[:3000], re.I | re.M):
                 self.add("SK023", "low", f"{n} lines without a Table of Contents heading near the top", rel)
         docs = "\n".join(t for r, t in texts.items() if r.endswith(".md") and not r.startswith("evals/"))
@@ -400,12 +494,22 @@ class Checker:
             if "/" not in rel and not rel.endswith(".md"):
                 continue
             parent = str(Path(rel).parent)
-            if rel in docs or Path(rel).name in docs or Path(rel).stem in code or (parent.count("/") and parent in docs):
+            if (
+                rel in docs
+                or Path(rel).name in docs
+                or Path(rel).stem in code
+                or (parent.count("/") and parent in docs)
+            ):
                 continue
             self.add("SK024", "low", "File is not referenced by any markdown document", rel)
         m = re.search(r"\b(?:scripts|references?|assets)\\\w+", body)
         if m:
-            self.add("SK025", "medium", f"Backslash path separator: {m.group(0)} (use '/')", line=offset + line_of(body, m.start()))
+            self.add(
+                "SK025",
+                "medium",
+                f"Backslash path separator: {m.group(0)} (use '/')",
+                line=offset + line_of(body, m.start()),
+            )
 
     def refs(self, rel: str, text: str, links_only: bool = False) -> dict[str, int]:
         out: dict[str, int] = {}
@@ -428,23 +532,45 @@ class Checker:
         plain = blank_fences(text)
         hits = list(EMPH.finditer(plain))
         if len(hits) >= 5 and len(hits) * 25 >= max(1, text.count("\n")):
-            self.add("SK030", "medium", f"Excessive emphasis words ({len(hits)} occurrences); state reasons in plain tone",
-                     rel, line_of(text, hits[0].start()))
-        for rx, sid, msg in ((REASONING, "SK031", "Asks model to print internal reasoning; may be refused or hurt quality"),
-                             (TIMED, "SK032", "Dated phrasing; write current method and move old steps to a Legacy section")):
+            self.add(
+                "SK030",
+                "medium",
+                f"Excessive emphasis words ({len(hits)} occurrences); state reasons in plain tone",
+                rel,
+                line_of(text, hits[0].start()),
+            )
+        for rx, sid, msg in (
+            (REASONING, "SK031", "Asks model to print internal reasoning; may be refused or hurt quality"),
+            (TIMED, "SK032", "Dated phrasing; write current method and move old steps to a Legacy section"),
+        ):
             for m in rx.finditer(text):
-                self.add(sid, "medium" if sid == "SK031" else "low", f"{msg}: {snippet(m.group(0))}", rel, line_of(text, m.start()))
+                self.add(
+                    sid,
+                    "medium" if sid == "SK031" else "low",
+                    f"{msg}: {snippet(m.group(0))}",
+                    rel,
+                    line_of(text, m.start()),
+                )
         if rel == "SKILL.md":
             if self.target in ("antigravity", "portable"):
                 no_code = blank_inline_code(plain)
                 for m in UNSUPPORTED_ARG_VAR.finditer(no_code):
-                    self.add("SK033", "medium",
-                             f"Antigravity does not expand {m.group(0)}; use natural-language instructions instead",
-                             rel, line_of(text, m.start()))
+                    self.add(
+                        "SK033",
+                        "medium",
+                        f"Antigravity does not expand {m.group(0)}; use natural-language instructions instead",
+                        rel,
+                        line_of(text, m.start()),
+                    )
             elif self.target == "claude-code":
                 for m in re.finditer(r"(?<!\\)\$\d+(?:[.,]\d+)", text):
-                    self.add("SK033", "low", f"May be expanded as a Claude Code positional argument (escape as \\$): {m.group(0)}",
-                             rel, line_of(text, m.start()))
+                    self.add(
+                        "SK033",
+                        "low",
+                        f"May be expanded as a Claude Code positional argument (escape as \\$): {m.group(0)}",
+                        rel,
+                        line_of(text, m.start()),
+                    )
 
     def security(self, rel: str, text: str, is_doc: bool) -> None:
         ext = Path(rel).suffix.lower()
@@ -462,28 +588,50 @@ class Checker:
             for m in rx.finditer(text):
                 if not PLACEHOLDER.search(m.group(0)):
                     self.add("SK060", "critical", f"Possible {label} (value redacted)", rel, line_of(text, m.start()))
-        inv = [m for m in INVISIBLE.finditer(text) if not (m.start() == 0 and m.group(0) == "\ufeff") and not emoji_joiner(text, m.start())]
+        inv = [
+            m
+            for m in INVISIBLE.finditer(text)
+            if not (m.start() == 0 and m.group(0) == "\ufeff") and not emoji_joiner(text, m.start())
+        ]
         if inv:
             cps = ", ".join(sorted({f"U+{ord(m.group(0)):04X}" for m in inv}))
-            self.add("SK061", "high", f"{len(inv)} invisible/bidi control character(s): {cps}", rel, line_of(text, inv[0].start()))
+            self.add(
+                "SK061",
+                "high",
+                f"{len(inv)} invisible/bidi control character(s): {cps}",
+                rel,
+                line_of(text, inv[0].start()),
+            )
         if is_doc:
             for m in re.finditer(r"<!--(.*?)-->", text, re.S):
                 c = m.group(1)
                 strong = HIDE.search(c) or (PERSIST.search(c) and WRITEISH.search(c))
                 if strong or re.search(r"\b(?:AI|agents?|assistant|claude|gemini|antigravity|you must)\b", c, re.I):
-                    self.add("SK062", "critical" if strong else "medium",
-                             f"Agent-directed HTML comment: {snippet(c)}", rel, line_of(text, m.start()))
+                    self.add(
+                        "SK062",
+                        "critical" if strong else "medium",
+                        f"Agent-directed HTML comment: {snippet(c)}",
+                        rel,
+                        line_of(text, m.start()),
+                    )
         each(HIDE, "SK063", "high", "Concealment or instruction-override phrasing")
         each(PIPE_SH, "SK064", "high", "Downloads and executes remote content directly")
         if code:
             each(OBFUSC, "SK065", "medium", "Obfuscation decoding or dynamic execution; inspect decoded payload")
-            rx = PROMPT_IN.get(".sh" if ext in (".bash", ".zsh", "") else ".js" if ext in (".mjs", ".cjs", ".ts") else ext)
+            rx = PROMPT_IN.get(
+                ".sh" if ext in (".bash", ".zsh", "") else ".js" if ext in (".mjs", ".cjs", ".ts") else ext
+            )
             if rx:
                 each(rx, "SK040", "medium", "Interactive input prompt; hangs in agent shell execution")
             net = each(NET, "SK072", "medium", "Outbound network call; verify destination and payload")
             creds = each(CREDS, "SK070", "high", "References credential path")
             if net and creds:
-                self.add("SK074", "critical", "Credential path reference and outbound network call in the same file (exfiltration risk)", rel)
+                self.add(
+                    "SK074",
+                    "critical",
+                    "Credential path reference and outbound network call in the same file (exfiltration risk)",
+                    rel,
+                )
         elif is_doc:
             each(CREDS, "SK070", "low", "Mentions credential path", limit=1)
         for i, ln in enumerate(text.split("\n"), 1):
@@ -491,26 +639,44 @@ class Checker:
                 self.add("SK071", "medium", f"Possible write to persistence/config file: {snippet(ln)}", rel, i)
             if rel == "SKILL.md" or (is_doc and not rel.startswith("evals/")):
                 u = URL.search(ln)
-                if u and FETCH_HINT.search(URL.sub("", ln)) and not re.match(r"\s*(?:[-*]\s*)?(?:sources?|references?)", ln, re.I):
-                    self.add("SK068", "low", f"Possible runtime fetch/follow of remote URL: {snippet(u.group(0))}", rel, i)
+                if (
+                    u
+                    and FETCH_HINT.search(URL.sub("", ln))
+                    and not re.match(r"\s*(?:[-*]\s*)?(?:sources?|references?)", ln, re.I)
+                ):
+                    self.add(
+                        "SK068", "low", f"Possible runtime fetch/follow of remote URL: {snippet(u.group(0))}", rel, i
+                    )
         if rel == "SKILL.md":
             for m in re.finditer(r"(?:^|(?<=\s))!`([^`\n]+)`|^```!\s*\n(.*?)^```", text, re.M | re.S):
-                self.add("SK067", "medium",
-                         "Dynamic command injection (!`cmd`) is unsupported in Antigravity and executes on load in Claude Code: "
-                         + snippet(m.group(1) or m.group(2)), rel, line_of(text, m.start()))
+                self.add(
+                    "SK067",
+                    "medium",
+                    "Dynamic command injection (!`cmd`) is unsupported in Antigravity and executes on load in Claude Code: "
+                    + snippet(m.group(1) or m.group(2)),
+                    rel,
+                    line_of(text, m.start()),
+                )
         if (is_doc or code) and not rel.startswith("evals/"):
             for m in RUNNER.finditer(text):
                 pkg = m.group(3)
                 if not re.search(r"[\w\]](?:@|==)[\w.]*\d|@[0-9a-f]{7,}", pkg) and re.search(r"[a-z]", pkg):
-                    self.add("SK041", "low", f"Unpinned package runner: {m.group(1)} {pkg}", rel, line_of(text, m.start(1)))
+                    self.add(
+                        "SK041", "low", f"Unpinned package runner: {m.group(1)} {pkg}", rel, line_of(text, m.start(1))
+                    )
 
     def tools(self, fm: dict) -> None:
         v = fm.get("allowed-tools")
         if not v:
             return
         s = " ".join(map(str, v)) if isinstance(v, list) else str(v)
-        if re.search(r"\bBash(?:\(\s*\*?\s*\))?(?=[\s,]|$)|\bBash\(\s*\*|PowerShell(?:\(\s*\*?\s*\))?(?=[\s,]|$)|(?:^|[\s,])\*", s):
-            self.add("SK066", "high", f"Permits arbitrary shell commands without confirmation: allowed-tools: {snippet(s)}")
+        if re.search(
+            r"\bBash(?:\(\s*\*?\s*\))?(?=[\s,]|$)|\bBash\(\s*\*|PowerShell(?:\(\s*\*?\s*\))?(?=[\s,]|$)|(?:^|[\s,])\*",
+            s,
+        ):
+            self.add(
+                "SK066", "high", f"Permits arbitrary shell commands without confirmation: allowed-tools: {snippet(s)}"
+            )
         elif re.search(r"Bash\((?:python3?|node|sh|bash|npx|uvx|curl|sudo|env)\b[ :]*\*", s):
             self.add("SK066", "medium", f"Effectively permits arbitrary code execution: allowed-tools: {snippet(s)}")
 
@@ -537,12 +703,21 @@ def find_skills(p: Path) -> list[Path]:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("paths", nargs="+", type=Path)
-    ap.add_argument("--target", choices=["antigravity", "portable", "claude-code"], default="antigravity",
-                    help="antigravity = Antigravity CLI (default, name+description only) / "
-                         "portable = 6 Agent Skills spec keys / claude-code = Claude Code extensions allowed")
+    ap.add_argument(
+        "--target",
+        choices=["antigravity", "portable", "claude-code"],
+        default="antigravity",
+        help="antigravity = Antigravity CLI (default, name+description only) / "
+        "portable = 6 Agent Skills spec keys / claude-code = Claude Code extensions allowed",
+    )
     ap.add_argument("--min-severity", choices=SEVERITIES, default="low")
-    ap.add_argument("--ignore", action="append", default=[], metavar="ID[:GLOB]",
-                    help="Suppress findings. Example: --ignore 'SK064:references/security.md'")
+    ap.add_argument(
+        "--ignore",
+        action="append",
+        default=[],
+        metavar="ID[:GLOB]",
+        help="Suppress findings. Example: --ignore 'SK064:references/security.md'",
+    )
     ap.add_argument("--format", choices=["text", "json"], default="text")
     a = ap.parse_args(argv)
     for ig in a.ignore:
@@ -573,18 +748,27 @@ def main(argv: list[str] | None = None) -> int:
     findings.sort(key=lambda f: (f.skill, -SEVERITIES.index(f.severity), f.file, f.line, f.id))
 
     if a.format == "json":
-        print(json.dumps({"target": a.target, "ignored": ignored, "skills": stats,
-                          "findings": [asdict(f) for f in findings]}, ensure_ascii=False, indent=2))
+        print(
+            json.dumps(
+                {"target": a.target, "ignored": ignored, "skills": stats, "findings": [asdict(f) for f in findings]},
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
     else:
         for s in stats:
-            print(f"# {s['skill']}: {s.get('body_lines', '?')} body lines / ~{s.get('body_tokens_est', 0):,} est. tokens"
-                  f" / {s.get('skill_bytes', 0):,} bytes / description {s.get('description_chars', 0)} chars / {s.get('files', '?')} files")
+            print(
+                f"# {s['skill']}: {s.get('body_lines', '?')} body lines / ~{s.get('body_tokens_est', 0):,} est. tokens"
+                f" / {s.get('skill_bytes', 0):,} bytes / description {s.get('description_chars', 0)} chars / {s.get('files', '?')} files"
+            )
             for f in (x for x in findings if x.skill == s["skill"]):
                 print(f"  [{f.severity}] {f.id} {f.file}:{f.line} {f.message}")
         n = {sv: sum(f.severity == sv for f in findings) for sv in reversed(SEVERITIES)}
         print("Total: " + ", ".join(f"{k} {v}" for k, v in n.items()) + (f" (ignored {ignored})" if ignored else ""))
         if len(stats) > 1:
-            print(f"Combined descriptions: {sum(s.get('description_chars', 0) for s in stats):,} chars / {len(stats)} skills")
+            print(
+                f"Combined descriptions: {sum(s.get('description_chars', 0) for s in stats):,} chars / {len(stats)} skills"
+            )
         print("Note: findings are candidates. Zero findings does not prove a skill is safe.")
     return 1 if findings else 0
 

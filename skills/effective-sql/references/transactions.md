@@ -148,15 +148,16 @@ from psycopg import errors
 # 40001, 40P01; also add errors.LockNotAvailable (55P03) if retrying lock_timeout is intended (Item 40)
 RETRYABLE = (errors.SerializationFailure, errors.DeadlockDetected)
 
+
 def run_in_tx(conn: psycopg.Connection, fn, *, attempts: int = 5):
     for i in range(attempts):
         try:
-            with conn.transaction():        # BEGIN ... COMMIT (ROLLBACK on exception)
-                return fn(conn)             # start from fresh reads; no external side effects inside
+            with conn.transaction():  # BEGIN ... COMMIT (ROLLBACK on exception)
+                return fn(conn)  # start from fresh reads; no external side effects inside
         except RETRYABLE:
             if i == attempts - 1:
                 raise
-            time.sleep(min(2 ** i * 0.05, 1.0) * random.uniform(0.5, 1.5))
+            time.sleep(min(2**i * 0.05, 1.0) * random.uniform(0.5, 1.5))
 ```
 With a connection pool, configure `ConnectionPool(conninfo, kwargs={"autocommit": True})` and borrow per call via `with pool.connection() as conn: run_in_tx(conn, fn)`.
 `psycopg` 3 defaults to `autocommit=False`: calling `execute` outside `conn.transaction()` opens an implicit transaction that lingers (`idle in transaction`) until commit. Setting `autocommit=True` and demarcating every transaction with `conn.transaction()` prevents this cleanly.

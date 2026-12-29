@@ -147,6 +147,8 @@ Cross-Origin-Resource-Policy: same-origin   (when resources should not be read c
 return redirect(request.args.get("next", "/"))
 # GOOD: allow relative paths only
 from urllib.parse import urlsplit
+
+
 def safe_next(url: str | None) -> str:
     if not url:
         return "/"

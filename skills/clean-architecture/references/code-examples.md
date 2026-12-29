@@ -17,17 +17,21 @@ Place `Clock` in `application/ports` when there is a single feature, or in `shar
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 
+
 class LendingRuleViolation(Exception): ...
 
+
 @dataclass(frozen=True)
-class LendingPolicy:            # Policy values changed by operations
+class LendingPolicy:  # Policy values changed by operations
     max_loans: int = 5
     loan_days: int = 14
+
 
 @dataclass
 class Loan:
     book_id: str
     due: date
+
 
 @dataclass
 class Borrower:
@@ -49,9 +53,11 @@ from typing import Protocol
 from datetime import date
 from lending.domain.borrower import Borrower
 
+
 class BorrowerRepository(Protocol):
     def get(self, borrower_id: str) -> Borrower | None: ...
     def save(self, borrower: Borrower) -> None: ...
+
 
 class Clock(Protocol):
     def today(self) -> date: ...
@@ -63,17 +69,21 @@ from datetime import date
 from lending.application.ports import BorrowerRepository, Clock
 from lending.domain.borrower import LendingPolicy
 
+
 class BorrowerNotFound(Exception): ...
+
 
 @dataclass(frozen=True)
 class BorrowBookInput:
     borrower_id: str
     book_id: str
 
+
 @dataclass(frozen=True)
-class BorrowBookOutput:          # Never return the Entity directly
+class BorrowBookOutput:  # Never return the Entity directly
     book_id: str
     due: date
+
 
 class BorrowBook:
     def __init__(self, borrowers: BorrowerRepository, clock: Clock, policy: LendingPolicy) -> None:
@@ -89,23 +99,25 @@ class BorrowBook:
 ```
 ```python
 # Handling transactions and side effects: Unit of Work port + post-commit notification
-class LendingUnitOfWork(Protocol):          # lending/application/ports.py
+class LendingUnitOfWork(Protocol):  # lending/application/ports.py
     borrowers: BorrowerRepository
+
     def __enter__(self) -> "LendingUnitOfWork": ...
-    def __exit__(self, *exc: object) -> None: ...   # Roll back if not committed
+    def __exit__(self, *exc: object) -> None: ...  # Roll back if not committed
     def commit(self) -> None: ...
 
-class ReturnBook:                            # lending/application/return_book.py
+
+class ReturnBook:  # lending/application/return_book.py
     def __init__(self, uow: Callable[[], LendingUnitOfWork], notifier: LendingNotifier, clock: Clock) -> None:
         self._uow, self._notifier, self._clock = uow, notifier, clock
 
     def execute(self, inp: ReturnBookInput) -> ReturnBookOutput:
-        with self._uow() as uow:             # Fresh UoW per request
+        with self._uow() as uow:  # Fresh UoW per request
             borrower = uow.borrowers.get(inp.borrower_id)
             result = borrower.return_book(inp.book_id, self._clock.today())
             uow.borrowers.save(borrower)
             uow.commit()
-        if result.next_reserver_id:          # Notify after commit (avoid false alerts on rollback)
+        if result.next_reserver_id:  # Notify after commit (avoid false alerts on rollback)
             self._notifier.send_hold_ready(result.next_reserver_id, inp.book_id)
         return ReturnBookOutput(inp.book_id, result.overdue_days)
 ```
@@ -117,12 +129,15 @@ from pydantic import BaseModel
 from lending.application.borrow_book import BorrowBook, BorrowBookInput, BorrowerNotFound
 from lending.domain.borrower import LendingRuleViolation
 
+
 class BorrowRequest(BaseModel):
     book_id: str
+
 
 class LoanResponse(BaseModel):
     book_id: str
     due: date
+
 
 def make_router(borrow_book: BorrowBook) -> APIRouter:
     router = APIRouter()
@@ -136,6 +151,7 @@ def make_router(borrow_book: BorrowBook) -> APIRouter:
         except LendingRuleViolation as e:
             raise HTTPException(409, str(e))
         return LoanResponse(book_id=out.book_id, due=out.due)
+
     return router
 ```
 ```python
@@ -152,13 +168,23 @@ app.include_router(make_router(borrow_book))
 ```python
 # tests/test_borrow_book.py — No DB or web server needed
 class InMemoryBorrowers:
-    def __init__(self, *bs): self.d = {b.id: b for b in bs}
-    def get(self, i): return self.d.get(i)
-    def save(self, b): self.d[b.id] = b
+    def __init__(self, *bs):
+        self.d = {b.id: b for b in bs}
+
+    def get(self, i):
+        return self.d.get(i)
+
+    def save(self, b):
+        self.d[b.id] = b
+
 
 class FixedClock:
-    def __init__(self, d): self.d = d
-    def today(self): return self.d
+    def __init__(self, d):
+        self.d = d
+
+    def today(self):
+        return self.d
+
 
 def test_overdue_borrower_cannot_borrow():
     b = Borrower("m1", [Loan("b0", date(2026, 1, 1))])

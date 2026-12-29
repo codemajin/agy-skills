@@ -15,11 +15,11 @@ Based on Chapter 10 (Robustness) and parts of Chapter 12 (`datetime`, `decimal`)
 ## Item 41: Keep `try` Blocks Narrow and Use `else`/`finally` (Book Items 80, 83)
 ```python
 try:
-    raw = path.read_text(encoding="utf-8")      # Only the single operation that may raise
+    raw = path.read_text(encoding="utf-8")  # Only the single operation that may raise
 except FileNotFoundError:
     return default
 else:
-    return parse(raw)                           # Exceptions from parse() are not conflated with FileNotFoundError
+    return parse(raw)  # Exceptions from parse() are not conflated with FileNotFoundError
 ```
 - Put only the statement expected to raise the caught exception inside `try`. Broad `try` blocks accidentally catch unrelated failures.
 - Use `finally` for cleanup that must run regardless of success; prefer `with` for resource management (Item 44).
@@ -42,8 +42,12 @@ else:
 class PaymentError(Exception):
     """Base exception raised by this package."""
 
+
 class CardDeclined(PaymentError): ...
+
+
 class GatewayUnavailable(PaymentError): ...
+
 
 try:
     resp = client.charge(...)
@@ -61,7 +65,8 @@ with open(path, encoding="utf-8") as f, lock:
     ...
 with contextlib.suppress(FileNotFoundError):
     path.unlink()
-with tempfile.TemporaryDirectory() as tmp: ...
+with tempfile.TemporaryDirectory() as tmp:
+    ...
 ```
 - Always manage files, locks, sockets, database connections, and temporary files with `with`. Build custom resource managers with `@contextlib.contextmanager` or `__enter__`/`__exit__`; manage dynamic numbers of resources with `contextlib.ExitStack`.
 - In async code, use `async with` and `contextlib.aclosing()` for async generators.
@@ -85,12 +90,13 @@ def f():
 ## Item 47: Use `getLogger(__name__)` and Lazy Formatting in `logging`
 ```python
 logger = logging.getLogger(__name__)
-logger.info("imported %d rows from %s", n, path)       # Lazy: skipped if INFO is disabled
+logger.info("imported %d rows from %s", n, path)  # Lazy: skipped if INFO is disabled
 if logger.isEnabledFor(logging.DEBUG):
     logger.debug("state=%s", expensive_dump())
-try: ...
+try:
+    ...
 except ValueError:
-    logger.exception("failed to parse %s", path)        # Includes traceback
+    logger.exception("failed to parse %s", path)  # Includes traceback
 ```
 - Libraries should never log to the root logger or attach handlers other than `NullHandler`. Configure logging (`basicConfig` / `dictConfig`) once at the application entry point.
 - Note that `dictConfig` sets `disable_existing_loggers=True` by default; pass `False` when needed.
@@ -101,14 +107,14 @@ except ValueError:
 
 ## Item 48: Use Aware `datetime` for Time and `Decimal` for Money (Book Items 105, 106, 113)
 ```python
-from datetime import UTC, datetime          # UTC is 3.11+; earlier use timezone.utc
+from datetime import UTC, datetime  # UTC is 3.11+; earlier use timezone.utc
 from zoneinfo import ZoneInfo
 
-now = datetime.now(UTC)                     # datetime.utcnow() is deprecated (3.12) and returns naive
+now = datetime.now(UTC)  # datetime.utcnow() is deprecated (3.12) and returns naive
 local = now.astimezone(ZoneInfo("Asia/Tokyo"))
-elapsed = time.perf_counter() - start       # Use perf_counter / monotonic for durations (wall clock can jump)
-price = Decimal("19.99") * 3                # Never construct from float: Decimal(19.99) embeds binary error
-math.isclose(a, b, rel_tol=1e-9)            # Float comparison
+elapsed = time.perf_counter() - start  # Use perf_counter / monotonic for durations (wall clock can jump)
+price = Decimal("19.99") * 3  # Never construct from float: Decimal(19.99) embeds binary error
+math.isclose(a, b, rel_tol=1e-9)  # Float comparison
 ```
 - Replacing `utcnow()` with `now(UTC)` adds `+00:00` to `isoformat()` output. If persisted data or API contracts require preserving the naive format, use `now(UTC).replace(tzinfo=None).isoformat()` and flag any format change under "Needs Decision."
 - Store, compare, and compute timestamps in UTC-aware `datetime`; convert to local time zones only for display. Mixing naive and aware datetimes causes `TypeError` or silent offsets (ruff `DTZ`).

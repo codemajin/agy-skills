@@ -30,22 +30,29 @@ def create_db_engine(url: str) -> Engine:
     connect_args = {"check_same_thread": False} if url.startswith("sqlite") else {}
     return create_engine(url, connect_args=connect_args)
 
+
 def get_session(request: Request) -> Iterator[Session]:
-    with Session(request.state.engine) as session:      # engine from lifespan state
+    with Session(request.state.engine) as session:  # engine from lifespan state
         yield session
+
 
 SessionDep = Annotated[Session, Depends(get_session)]
 
+
 @router.post("/", response_model=ItemPublic, status_code=201)
-def create_item(data: ItemCreate, session: SessionDep) -> Any:   # Sync Session -> def (Item 26)
+def create_item(data: ItemCreate, session: SessionDep) -> Any:  # Sync Session -> def (Item 26)
     item = Item.model_validate(data)
-    session.add(item); session.commit(); session.refresh(item)
+    session.add(item)
+    session.commit()
+    session.refresh(item)
     return item
 ```
 - SQLite needs `check_same_thread=False` because a single request can span multiple threads (dependency + endpoint).
 - SQLite **disables foreign key constraints by default** (allowing orphaned rows). Enable them per connection:
   ```python
   from sqlalchemy import event
+
+
   @event.listens_for(engine, "connect")
   def _enable_fk(dbapi_conn, _):
       dbapi_conn.execute("PRAGMA foreign_keys=ON")
@@ -58,6 +65,7 @@ SQLAlchemy 2.1 does not install `greenlet` automatically, so declare `sqlalchemy
 ```python
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[State]:
     engine = create_async_engine(settings.database_url, pool_pre_ping=True)
@@ -65,13 +73,16 @@ async def lifespan(app: FastAPI) -> AsyncIterator[State]:
     try:
         yield {"sessionmaker": sessionmaker}
     finally:
-        await engine.dispose()          # Explicitly dispose to prevent "Event loop is closed" warnings
+        await engine.dispose()  # Explicitly dispose to prevent "Event loop is closed" warnings
+
 
 async def get_session(request: Request) -> AsyncIterator[AsyncSession]:
     async with request.state.sessionmaker() as session:
         yield session
 
+
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
+
 
 @router.get("/{post_id}")
 async def read_post(post_id: int, session: SessionDep) -> PostPublic:

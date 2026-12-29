@@ -77,16 +77,19 @@ from fastapi import Depends
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")   # In tests: Settings(_env_file=None, ...)
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")  # In tests: Settings(_env_file=None, ...)
     app_name: str = "Example API"
     database_url: str
-    jwt_secret: SecretStr          # No default—missing secret fails fast at startup
+    jwt_secret: SecretStr  # No default—missing secret fails fast at startup
     cors_origins: list[str] = []
+
 
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
+
 
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 ```
@@ -109,15 +112,19 @@ from typing import TypedDict
 import httpx
 from fastapi import FastAPI, Request
 
+
 class State(TypedDict):
     http: httpx.AsyncClient
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[State]:
     async with httpx.AsyncClient(timeout=10) as http:
-        yield {"http": http}          # lifespan state: accessible via request.state.http
+        yield {"http": http}  # lifespan state: accessible via request.state.http
+
 
 app = FastAPI(lifespan=lifespan)
+
 
 def get_http(request: Request) -> httpx.AsyncClient:
     return request.state.http

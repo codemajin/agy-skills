@@ -10,6 +10,7 @@ shellcheck, actionlint) degrade gracefully with a setup hint on stderr when not
 installed. Repo-local binaries under node_modules/.bin and .venv/bin are
 preferred automatically.
 """
+
 from __future__ import annotations
 
 import json
@@ -106,10 +107,7 @@ def run_optional_cmd(
         if binary not in skipped:
             skipped.append(binary)
             hint = INSTALL_HINTS.get(binary, f"Install '{binary}' (see DEVELOPMENT.md)")
-            sys.stderr.write(
-                f"[auto-lint] Optional linter '{binary}' not found; skipping {label}. "
-                f"Setup: {hint}.\n"
-            )
+            sys.stderr.write(f"[auto-lint] Optional linter '{binary}' not found; skipping {label}. Setup: {hint}.\n")
         return
     run_cmd([resolved, *args], cwd=cwd, label=label, findings=findings)
 

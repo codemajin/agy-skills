@@ -46,6 +46,7 @@ async def fetch_all(urls: Sequence[str]) -> dict[str, bytes]:
     results: dict[str, bytes] = {}
     sem = asyncio.Semaphore(10)
     async with httpx.AsyncClient(timeout=10.0) as client:
+
         async def one(url: str) -> None:
             async with sem:
                 async with asyncio.timeout(30):
@@ -57,6 +58,7 @@ async def fetch_all(urls: Sequence[str]) -> dict[str, bytes]:
             for url in urls:
                 tg.create_task(one(url))
     return results
+
 
 asyncio.run(main())
 ```

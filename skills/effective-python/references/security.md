@@ -45,7 +45,8 @@ class _NoGlobals(pickle.Unpickler):
     def find_class(self, module: str, name: str) -> NoReturn:
         raise pickle.UnpicklingError(f"global {module}.{name} is forbidden")
 
-data = _NoGlobals(io.BytesIO(raw)).load()     # Allows only built-in containers/primitives
+
+data = _NoGlobals(io.BytesIO(raw)).load()  # Allows only built-in containers/primitives
 ```
 - For third-party ML model weights, prefer code-free formats such as `safetensors`.
 - Source: https://docs.python.org/3/library/pickle.html
@@ -82,12 +83,13 @@ subprocess.run([exe, "--", src, dst], check=True, timeout=60, capture_output=Tru
 ```python
 def safe_path(base: Path, user: str) -> Path:
     p = (base / user).resolve()
-    if not p.is_relative_to(base.resolve()):          # Python 3.9+
+    if not p.is_relative_to(base.resolve()):  # Python 3.9+
         raise ValueError("path escapes base directory")
     return p
 
+
 with tarfile.open(archive) as tar:
-    tar.extractall(dest, filter="data")              # 3.12+ (and patched 3.8-3.11); default in 3.14+
+    tar.extractall(dest, filter="data")  # 3.12+ (and patched 3.8-3.11); default in 3.14+
 ```
 - `resolve()` alone is insufficient; you must verify `is_relative_to(base.resolve())` and watch for symlinks.
 - `tarfile`: `filter="data"` blocks path traversal, absolute paths, links escaping `dest`, and device files. For older Python compatibility, check `hasattr(tarfile, "data_filter")`. Because filters do not prevent DoS (disk exhaustion), extract untrusted archives into a fresh temporary directory and cap total bytes and member count.
@@ -105,7 +107,7 @@ with tarfile.open(archive) as tar:
 
 ## Item 68: Parameterize SQL and Keep Secrets Out of Logs
 ```python
-cur.execute("SELECT * FROM users WHERE email = ?", (email,))      # sqlite3; psycopg uses %s
+cur.execute("SELECT * FROM users WHERE email = ?", (email,))  # sqlite3; psycopg uses %s
 ```
 - Never construct SQL with f-strings, `%`, `.format()`, or `+`. If table/column names must be dynamic, pick them from a strict allowlist. Apply the same rule to raw ORM queries.
 - Keep passwords, tokens, API keys, and PII out of logs, exception messages, and `repr` (use `field(repr=False)` on dataclasses).

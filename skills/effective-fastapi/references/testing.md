@@ -6,7 +6,7 @@ Deciding which test cases and scenarios to cover belongs to the `test-design` sk
 
 ```python
 def test_read_items():
-    with TestClient(app) as client:          # Runs lifespan startup here
+    with TestClient(app) as client:  # Runs lifespan startup here
         assert client.get("/items/").status_code == 200
     # Lifespan shutdown runs on exit
 ```
@@ -24,14 +24,16 @@ import pytest
 from asgi_lifespan import LifespanManager
 from httpx import ASGITransport, AsyncClient
 
+
 @pytest.fixture
 async def client():
-    async with LifespanManager(app) as manager:                 # AsyncClient does not trigger lifespan
+    async with LifespanManager(app) as manager:  # AsyncClient does not trigger lifespan
         async with AsyncClient(
             transport=ASGITransport(app=manager.app),
             base_url="http://test",
         ) as c:
             yield c
+
 
 @pytest.mark.anyio
 async def test_create(client: AsyncClient):
@@ -51,11 +53,12 @@ def session():
     engine = create_engine(
         "sqlite://",
         connect_args={"check_same_thread": False},
-        poolclass=StaticPool,          # Share one in-memory DB across threads
+        poolclass=StaticPool,  # Share one in-memory DB across threads
     )
-    SQLModel.metadata.create_all(engine)   # create_all is appropriate for tests
+    SQLModel.metadata.create_all(engine)  # create_all is appropriate for tests
     with Session(engine) as session:
         yield session
+
 
 @pytest.fixture
 def app():
@@ -63,18 +66,18 @@ def app():
     # change CORS, engine, or body-limit config. Pass test settings into create_app().
     return create_app(Settings(_env_file=None, database_url="sqlite://", jwt_secret="t" * 32))
 
+
 @pytest.fixture
 def client(app, session):
     app.dependency_overrides[get_session] = lambda: session
     with TestClient(app) as client:
         yield client
-    app.dependency_overrides.clear()       # Prevent leaking overrides to other tests
+    app.dependency_overrides.clear()  # Prevent leaking overrides to other tests
+
 
 @pytest.fixture
 def auth_client(client):
-    app.dependency_overrides[get_current_user] = lambda: User(
-        id=1, email="a@example.com", hashed_password="x"
-    )
+    app.dependency_overrides[get_current_user] = lambda: User(id=1, email="a@example.com", hashed_password="x")
     return client
 ```
 - If `Settings` has required fields without defaults (such as `jwt_secret`), module-level `app = create_app()` in `app/main.py` requires those env vars at import time. Even with `create_app`, set `os.environ.setdefault(...)` at the top of `conftest.py` before importing `app`. Do not add `# noqa: E402` unless Ruff has `E402` enabled (otherwise Ruff flags `RUF100`).

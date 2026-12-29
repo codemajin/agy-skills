@@ -10,13 +10,16 @@ class DomainError(Exception):
     status_code = 400
     detail = "Bad request"
 
+
 class PostNotFound(DomainError):
     status_code = 404
     detail = "Post not found"
 
+
 async def domain_error_handler(request: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, DomainError)
     return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+
 
 app.add_exception_handler(DomainError, domain_error_handler)
 ```
@@ -46,10 +49,12 @@ export OTEL_EXPORTER_OTLP_ENDPOINT=https://collector.example.com   # appends /v1
 export OTEL_EXPORTER_OTLP_HEADERS="api-key=..."                    # when auth is required (load from secret manager)
 ```
 ```python
-app = FastAPI(telemetry={
-    "exclude": lambda scope: scope["path"] in {"/health", "/ready"},   # exclude health checks
-    "operation_spans": True,      # spans for dependencies, endpoints, serialization, background tasks
-})
+app = FastAPI(
+    telemetry={
+        "exclude": lambda scope: scope["path"] in {"/health", "/ready"},  # exclude health checks
+        "operation_spans": True,  # spans for dependencies, endpoints, serialization, background tasks
+    }
+)
 ```
 - `fastapi[standard]` includes the OTel SDK and OTLP/HTTP exporter; with bare `fastapi`, install `fastapi[opentelemetry]`.
 - If another tool (such as `opentelemetry-instrument`) already configures OTel, do not enable auto-configuration (to avoid duplicate export)—FastAPI automatically reuses the configured provider.

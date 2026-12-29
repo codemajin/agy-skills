@@ -55,12 +55,21 @@ Putting tier 3 in the handler causes it to be bypassed whenever the same use cas
 from dataclasses import dataclass
 from enum import Enum
 
+
 class OrderStatus(str, Enum):
-    PAID = "PAID"; SHIPPED = "SHIPPED"; CANCELLED = "CANCELLED"
+    PAID = "PAID"
+    SHIPPED = "SHIPPED"
+    CANCELLED = "CANCELLED"
+
 
 class NotFound(Exception): ...
+
+
 class InvalidState(Exception): ...
+
+
 class PreconditionFailed(Exception): ...
+
 
 @dataclass
 class Order:
@@ -81,15 +90,18 @@ from dataclasses import dataclass
 from typing import Protocol
 from .domain import Order, NotFound, PreconditionFailed
 
+
 @dataclass(frozen=True)
 class Principal:
     subject: str
     tenant_id: str
     roles: frozenset[str]
 
+
 class OrderRepository(Protocol):
     def find_visible(self, order_id: str, tenant_id: str) -> Order | None: ...
     def save_if_version(self, order: Order, expected_version: int) -> bool: ...
+
 
 class CancelOrder:
     def __init__(self, repo: OrderRepository) -> None:
@@ -103,8 +115,8 @@ class CancelOrder:
             raise NotFound()
         if expected_version is not None and expected_version != order.version:
             raise PreconditionFailed()
-        order.cancel()                                              # state transition rules in domain
-        if not self._repo.save_if_version(order, order.version):    # atomic conditional update
+        order.cancel()  # state transition rules in domain
+        if not self._repo.save_if_version(order, order.version):  # atomic conditional update
             raise PreconditionFailed()
         return order
 ```
@@ -118,30 +130,37 @@ from .domain import NotFound, InvalidState, PreconditionFailed
 
 router = APIRouter(prefix="/v1")
 
-class CancelRequest(BaseModel):              # allowlisted input fields only
+
+class CancelRequest(BaseModel):  # allowlisted input fields only
     model_config = ConfigDict(extra="forbid")
     reason: str | None = Field(default=None, max_length=500)
 
-class OrderResponse(BaseModel):              # allowlisted output fields only
+
+class OrderResponse(BaseModel):  # allowlisted output fields only
     id: str
     status: str
 
+
 def etag_to_version(if_match: str | None) -> int | None:
     return int(if_match.strip('"').removeprefix("v")) if if_match else None
+
 
 @router.post("/orders/{order_id}:cancel", response_model=OrderResponse)
 def cancel_order(
     order_id: str,
     body: CancelRequest,
-    principal: Principal = Depends(require_scope("orders.write")),   # auth + scope (in middleware)
-    use_case: CancelOrder = Depends(get_cancel_order),                # wired at composition root
+    principal: Principal = Depends(require_scope("orders.write")),  # auth + scope (in middleware)
+    use_case: CancelOrder = Depends(get_cancel_order),  # wired at composition root
     if_match: str | None = Header(default=None),
 ):
     order = use_case(principal, order_id, etag_to_version(if_match))
     return JSONResponse(
-        OrderResponse(id=order.id, status=order.status.value).model_dump(by_alias=True),  # by_alias needed when using per-version aliases
+        OrderResponse(id=order.id, status=order.status.value).model_dump(
+            by_alias=True
+        ),  # by_alias needed when using per-version aliases
         headers={"ETag": f'"v{order.version}"'},
     )
+
 
 # Centralized error mapping (registered at app startup)
 PROBLEMS = {
@@ -150,13 +169,16 @@ PROBLEMS = {
     PreconditionFailed: (412, "about:blank", "Precondition Failed"),
 }
 
+
 def register_error_handlers(app) -> None:
     for exc_type, (status, type_, title) in PROBLEMS.items():
+
         def handler(request: Request, exc: Exception, status=status, type_=type_, title=title):
             body = {"type": type_, "title": title, "status": status}
             if status == 409:
-                body["detail"] = str(exc)    # safe, consumer-facing message authored by domain
+                body["detail"] = str(exc)  # safe, consumer-facing message authored by domain
             return JSONResponse(body, status_code=status, media_type="application/problem+json")
+
         app.add_exception_handler(exc_type, handler)
 ```
 - Place `require_scope` and `get_cancel_order` in the middleware layer and composition root (see `secure-coding` for token verification).

@@ -19,6 +19,7 @@ When to use dependencies: validation that Pydantic cannot express, external reso
 SessionDep = Annotated[Session, Depends(get_session)]
 CurrentUser = Annotated[User, Depends(get_current_user)]
 
+
 @router.get("/me")
 def read_me(user: CurrentUser) -> UserPublic: ...
 ```
@@ -31,15 +32,18 @@ Source: bundled official skill
 def valid_post_id(post_id: Annotated[int, Path(ge=1)], session: SessionDep) -> Post:
     post = session.get(Post, post_id)
     if post is None:
-        raise PostNotFound()             # Domain exception -> 404 via handler (Item 42)
+        raise PostNotFound()  # Domain exception -> 404 via handler (Item 42)
     return post
+
 
 def owned_post(post: Annotated[Post, Depends(valid_post_id)], user: CurrentUser) -> Post:
     if post.owner_id != user.id:
-        raise PostNotFound()             # Do not reveal existence of another user's resource
+        raise PostNotFound()  # Do not reveal existence of another user's resource
     return post
 
+
 OwnedPost = Annotated[Post, Depends(owned_post)]
+
 
 @router.patch("/{post_id}")
 def update_post(post: OwnedPost, data: PostUpdate, session: SessionDep) -> PostPublic: ...
@@ -63,15 +67,17 @@ def get_session(request: Request) -> Iterator[Session]:
     with Session(request.state.engine) as session:
         yield session
 
+
 def get_resource() -> Iterator[Resource]:
     res = open_resource()
     try:
         yield res
     except InternalError:
         logger.exception("resource failed")
-        raise                      # Without re-raising, client gets 500 with nothing logged
+        raise  # Without re-raising, client gets 500 with nothing logged
     finally:
         res.close()
+
 
 # Don't
 def get_db():
@@ -79,7 +85,7 @@ def get_db():
     try:
         yield db
     except Exception:
-        print("db error")          # Swallowed exception (FA013)
+        print("db error")  # Swallowed exception (FA013)
     finally:
         db.close()
 ```
@@ -111,13 +117,16 @@ class Paginator:
     offset: int = 0
     limit: int = 100
 
+
 def get_paginator(offset: int = 0, limit: int = 100) -> Paginator:
     return Paginator(offset=offset, limit=limit)
 
+
 PaginatorDep = Annotated[Paginator, Depends(get_paginator)]
 
+
 # Don't
-async def read(p: Annotated[Paginator, Depends()]): ...      # Exposes __init__ as API parameters (FA017)
+async def read(p: Annotated[Paginator, Depends()]): ...  # Exposes __init__ as API parameters (FA017)
 ```
 FastAPI's own classes (such as `OAuth2PasswordRequestForm`) used with `Depends()` are the official idiom and are exempt.
 Source: bundled official skill `dependencies.md`

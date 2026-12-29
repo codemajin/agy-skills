@@ -14,7 +14,7 @@ Based on Chapters 7–8 of *Effective Python, 3rd Edition* (Classes and Interfac
 
 ## Item 26: Use `dataclass` for Data Containers (Book Items 51, 56)
 ```python
-@dataclass(frozen=True, slots=True, kw_only=True)     # slots / kw_only are 3.10+
+@dataclass(frozen=True, slots=True, kw_only=True)  # slots / kw_only are 3.10+
 class Order:
     id: str
     amount: Decimal
@@ -40,6 +40,7 @@ class Order:
 ```python
 class Clock(Protocol):
     def now(self) -> datetime: ...
+
 
 def is_expired(token: Token, clock: Clock) -> bool:
     return clock.now() >= token.expires_at
@@ -83,6 +84,7 @@ class Plugin:
     def __init_subclass__(cls, /, name: str, **kwargs: object) -> None:
         super().__init_subclass__(**kwargs)
         Plugin.registry[name] = cls
+
 
 class CsvExporter(Plugin, name="csv"): ...
 ```
