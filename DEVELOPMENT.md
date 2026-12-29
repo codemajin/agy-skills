@@ -61,6 +61,13 @@ This creates `.venv/` from `pyproject.toml` and installs:
 - `ruff` — fast Python linter
 - `pyright` — static type checker for Python scripts
 
+## Supply-Chain Cooldown Policy
+
+To reduce exposure to freshly compromised package releases, both `npm` and `uv` enforce a **7-day minimum release age** by default:
+
+- **npm** (`.npmrc` + `package.json`): sets `min-release-age=7` (requires `npm >= 11.10.0`, enforced via `engine-strict=true`) and `ignore-scripts=true` to block install-time lifecycle scripts. Verify with `npm config get before`.
+- **uv** (`pyproject.toml`): sets `[tool.uv] exclude-newer = "7 days"` so `uv sync` / `uv lock` ignores PyPI distributions published within the last 7 days.
+
 ## Auto-Lint Lifecycle Hook
 
 `.agents/hooks.json` registers `.agents/hooks/auto_lint.py` on `PostToolUse` (`write_file|edit_file`).
