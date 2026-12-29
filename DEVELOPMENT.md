@@ -8,7 +8,7 @@ Toolchains are split cleanly by ecosystem:
 - **`uv`** (`pyproject.toml`) — manages the **Python** virtual environment (`.venv/`) with `ruff` and `pyright`.
 - **`shellcheck`** — checks shell scripts (`*.sh`).
 
-Built-in checks (`check_skill.py`, `py_compile`, and JSON validation) require only Python 3.10+. Optional linters are picked up automatically by the Antigravity `PostToolUse` hook (`.agents/hooks/auto_lint.py`) once installed.
+Built-in checks (`check_skill.py`, `py_compile`, and JSON validation) require only Python 3.14+ (standard library). Optional linters are picked up automatically by the Antigravity `PostToolUse` hook (`.agents/hooks/auto_lint.py`) once installed.
 
 ## Prerequisites
 
