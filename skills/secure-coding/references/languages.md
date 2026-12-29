@@ -158,7 +158,7 @@ Check the section for the language you are writing. For deeper rationale and def
 | Dangerous | Safe Alternative |
 |---|---|
 | `where("name = '#{x}'")`, `find_by_sql("... #{x}")`, `order(params[:sort])`, `pluck(params[:col])` | `where(name: x)`, `where("name = ?", x)`, allowlist |
-| `system("cmd #{x}")`, `` `cmd #{x}` ``, `%x{}`, `exec("...")`, `Open3.capture2("...")`, `Kernel#open("|...")` | `system("cmd", x)`, `Open3.capture2("cmd", x)`, `File.open` |
+| `system("cmd #{x}")`, `` `cmd #{x}` ``, `%x{}`, `exec("...")`, `Open3.capture2("...")`, `Kernel#open("\|...")` | `system("cmd", x)`, `Open3.capture2("cmd", x)`, `File.open` |
 | `eval`, `instance_eval`, `class_eval`, `send(params[:m])`, `public_send(params[:m])`, `params[:klass].constantize` | Allowlist |
 | `Marshal.load`, `YAML.load` (< Psych 4), `Oj.load` | `JSON.parse`, `YAML.safe_load` |
 | `raw`, `.html_safe`, `<%==`, `render inline: params[:x]`, `render file: params[:x]` | Auto-escaping, `sanitize` |
@@ -203,7 +203,7 @@ Check the section for the language you are writing. For deeper rationale and def
 - Set pointers to `NULL` after `free` to prevent double-free; keep ownership rules explicit.
 - Watch signed/unsigned comparisons, conversions to `size_t`, and signed `int` overflow (undefined behavior).
 - **Compiler hardening** (OpenSSF Compiler Options Hardening Guide):
-  ```
+  ```text
   -O2 -Wall -Wformat -Wformat=2 -Wconversion -Wimplicit-fallthrough -Werror=format-security
   -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3 -D_GLIBCXX_ASSERTIONS
   -fstrict-flex-arrays=3 -fstack-clash-protection -fstack-protector-strong

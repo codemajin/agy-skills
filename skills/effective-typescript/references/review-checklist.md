@@ -18,8 +18,8 @@ When callers live in other repositories or teams, prefer backward-compatible app
 | Numeric `enum` -> `as const` | Keep the exact numeric values (0, 1, ...) and export both value and type under the same name | Reverse lookup `E[1]`, using members as types `E.Paid` (change to `typeof E.Paid`), assigning arbitrary numbers |
 | Sentinel value (`-1`) -> `null` | Change only the internal representation and convert at I/O boundaries | Callers comparing directly against `-1` |
 | Sync function -> `async` | Add a new async function and keep the sync version | Return type, callers not using `await` |
-| Return value -> `throw` on failure | Preserve existing return type (e.g., `T | undefined`) or add a new function name | Callers not expecting exceptions |
-| Fix a lying return type (typed `T` but returns `undefined`) | Changing to `T | undefined` causes compile errors in callers (same runtime behavior), so mark "Needs decision". For an immediate safe path, add `findOrThrow()` and mark the old function `@deprecated` with a TSDoc warning | Call sites using the old return value |
+| Return value -> `throw` on failure | Preserve existing return type (e.g., `T \| undefined`) or add a new function name | Callers not expecting exceptions |
+| Fix a lying return type (typed `T` but returns `undefined`) | Changing to `T \| undefined` causes compile errors in callers (same runtime behavior), so mark "Needs decision". For an immediate safe path, add `findOrThrow()` and mark the old function `@deprecated` with a TSDoc warning | Call sites using the old return value |
 | `void` return -> concrete return (e.g., success `boolean`) | Usually compatible (callers expecting `void` still compile) | Type inference where passed as `() => void` |
 
 ## 0. Prerequisites (`versions-and-toolchain.md`, `tsconfig.md`)

@@ -1,19 +1,35 @@
 // Markdown linter configuration for markdownlint-cli2
-// Tuned for Agent Skills (SKILL.md, references/*.md) to avoid false positives on
-// YAML frontmatter, wide Markdown tables, fenced code blocks, and repeated subheadings.
+// Tuned for Agent Skills (SKILL.md, references/*.md): keeps structural and
+// syntax-correctness rules (broken tables, missing fence languages, list
+// numbering, etc.) while disabling compact-layout and GFM-noisy rules.
 {
   "config": {
     "default": true,
+    // Allow hard tabs inside fenced code blocks (e.g., Go / Makefile examples)
+    "MD010": {
+      "code_blocks": false
+    },
     // Allow long lines (wide tables, long URLs, code blocks, unwrapped prose)
     "MD013": false,
+    // Allow compact spacing around headings, fenced code blocks, lists, and tables
+    "MD022": false,
     // Allow duplicate headings under different parent sections (e.g., repeated Example/Checklist)
     "MD024": {
       "siblings_only": true
     },
+    "MD031": false,
+    "MD032": false,
     // Allow inline HTML when needed in callouts or tables
     "MD033": false,
+    // Allow bare URLs (GFM auto-links them)
+    "MD034": false,
+    // Allow bold labels in compact checklists and examples
+    "MD036": false,
     // Do not require first line to be a top-level heading (SKILL.md starts with YAML frontmatter)
-    "MD041": false
+    "MD041": false,
+    "MD058": false,
+    // Do not enforce table column padding style
+    "MD060": false
   },
   "ignores": [
     "node_modules/**",

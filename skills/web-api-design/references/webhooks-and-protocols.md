@@ -10,7 +10,7 @@ Default to the Standard Webhooks specification for webhook formats (unless you a
 ## 1. Sending Webhooks
 
 **Headers and Signatures**
-```
+```http
 webhook-id: msg_2KWPBgLlAfxdpx2AI54pPJ85f4W      # unique ID preserved across retries
 webhook-timestamp: 1762335000                  # Unix seconds
 webhook-signature: v1,K5oZfzN95Z9UVu1EsfQmfVNQhnkZ2pj9o9NDN/H/pI4=

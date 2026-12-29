@@ -27,6 +27,7 @@ Guarding with `import.meta.client` avoids runtime crashes, but if server and cli
 | iOS Safari auto-linking phone numbers | `format-detection` meta tag and explicit `tel:` links |
 | Unavoidable minor differences | `data-allow-mismatch` (Vue 3.5+; can narrow to `"text"`, etc.)—use sparingly |
 | Random IDs | `useId()` |
+
 Always provide `#fallback` on `<ClientOnly>` to minimize Cumulative Layout Shift (CLS).
 
 ## Item 51: Choose per-route rendering modes with `routeRules`

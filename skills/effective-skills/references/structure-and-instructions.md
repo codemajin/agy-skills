@@ -51,7 +51,7 @@ Use clear names like `form-validation.md` instead of `doc2.md`. Always use forwa
 
 ## Item 19: Pick One Default
 
-Do not list competing options without choosing. Write: "Default to A. Use B only when <condition>." Unranked menus waste tokens on trial and error.
+Do not list competing options without choosing. Write: "Default to A. Use B only when <condition>." Unranked menus waste tokens on guesswork.
 
 ## Item 20: State the Reason
 

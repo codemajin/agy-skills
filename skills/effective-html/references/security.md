@@ -14,7 +14,7 @@
 
 | Covered Here (Visible in Markup) | Handled on the Server / Application Layer |
 |---|---|
-| Removing inline handlers, adding `nonce`/`hash`, blocking `javascript:` URLs | Server template auto-escaping, framework escape hatches (`v-html`, `|safe`, etc.) |
+| Removing inline handlers, adding `nonce`/`hash`, blocking `javascript:` URLs | Server template auto-escaping, framework escape hatches (`v-html`, `\|safe`, etc.) |
 | Choosing between `setHTML` / DOMPurify / Trusted Types | CSRF tokens, cookie flags, CORS |
 | SRI, `iframe sandbox`, `rel`, `referrerpolicy` | Full HTTP security header suite (HSTS, COOP, etc.), authn/authz |
 
@@ -29,7 +29,7 @@
 
 Recommended policy (web.dev Strict CSP):
 
-```
+```http
 Content-Security-Policy:
   script-src 'nonce-{RANDOM}' 'strict-dynamic';
   object-src 'none';
@@ -114,7 +114,7 @@ if ("setHTML" in Element.prototype) {
 
 **Trusted Types** (Baseline Newly available as of 2026-02) lets the browser block raw strings from reaching dangerous DOM sinks:
 
-```
+```http
 Content-Security-Policy: require-trusted-types-for 'script'; trusted-types app-html dompurify
 ```
 

@@ -69,6 +69,7 @@ Use a distinct value per environment and keep it stable across deploys (rotating
 | `:style` | Use object syntax with allowlisted properties only; never interpolate user input into `<style>` |
 | String event attributes (`onclick`, etc.) | Never use |
 | Server-rendered DOM containing user input | Never mount Vue directly onto it |
+
 `{{ }}` and standard attribute bindings are auto-escaped, so regular rendering is safe by default.
 
 ## Item 60: Configure CSP and security headers

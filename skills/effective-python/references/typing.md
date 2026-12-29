@@ -36,7 +36,7 @@ def by_id(users: Sequence[User]) -> dict[str, User]: ...  # Concrete return type
 | Legacy | Modern | Since |
 |---|---|---|
 | `List[int]`, `Dict[str, int]`, `Type[C]` | `list[int]`, `dict[str, int]`, `type[C]` | 3.9+ |
-| `Optional[int]`, `Union[int, str]` | `int | None`, `int | str` (`None` last) | 3.10+ |
+| `Optional[int]`, `Union[int, str]` | `int \| None`, `int \| str` (`None` last) | 3.10+ |
 | `typing.Callable`, `typing.Iterable` | `collections.abc.Callable`, `collections.abc.Iterable` | 3.9+ |
 | `T = TypeVar("T")` + `def f(x: T) -> T` | `def f[T](x: T) -> T` | 3.12+ |
 | `Alias: TypeAlias = list[int]` | `type Alias = list[int]` | 3.12+ |

@@ -94,6 +94,7 @@ const emit = defineEmits<{ pick: [item: T] }>()
 | Define props with detail | `defineProps(['user'])` | Type-based declarations |
 | Keep template expressions simple | Long ternaries or method chains | Extract to `computed` |
 | Scope component styles | Global `<style>` | `<style scoped>` or CSS Modules |
+
 Respect existing project naming conventions (such as `Base` prefixes or parent-prefixed child names) first.
 - Source: https://vuejs.org/style-guide/
 
