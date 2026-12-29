@@ -95,7 +95,7 @@ For root modules, adding a `plan` + mock test that stubs `data` sources via `ove
 
 Template: `assets/github-actions-terraform.yml`.
 
-```
+```text
 PR:       fmt -check -> init -lockfile=readonly -> validate -> tflint -> trivy/checkov -> test -> plan -out (plan role)
           -> policy check on show -json -> comment plan summary on PR
 main:     same checks -> plan -out -> environment approval -> apply tfplan (apply role)

@@ -38,24 +38,25 @@ Nuxt 3 no longer receives security fixes. Perform migration in the following ord
 2. Run `npx codemod@0.18.7 nuxt/4/migration-recipe` (version pinned by the official guide). Fix anything the codemod misses manually.
 3. Verify the following breaking changes (many are outside the codemod's scope):
 
-| Change | How to Fix |
-|---|---|
-| `app/` is now `srcDir` | Move files into `app/` or set `srcDir: '.'` (moving is optional) |
-| `useFetch` / `useAsyncData` sharing a key share `data` | Align `deep`, `transform`, `pick`, `getCachedData`, `default`, or use distinct keys (Item 42) |
-| `data` is now a `shallowRef` | Pass `deep: true` if mutating nested properties (Item 43) |
-| `data` and `error` default to `undefined` | Replace `=== null` checks with `status` or `!data.value` |
-| `pending` is `true` only when `status === 'pending'` | Branch on `status === 'pending'` |
-| Boolean `dedupe: true/false` removed | Use `'cancel'` / `'defer'` |
-| `getCachedData(key, nuxtApp, ctx)` | Branch on `ctx.cause` |
-| TypeScript split via project references | Remove `extends` of `.nuxt/tsconfig.json`; use `vue-tsc -b --noEmit` |
-| `noUncheckedIndexedAccess: true` by default | Fix resulting type errors |
-| Unhead v2 | Remove `hid`, `vmid`, `children`, `body` |
-| `window.__NUXT__` removed | Use `useNuxtApp().payload` |
-| Top-level `generate` removed | Use `nitro.prerender.routes` / `ignore` |
-- **Moving to `app/` vs setting `srcDir: '.'`**: For small-to-medium projects, move to `app/` (the Nuxt 4 default; the codemod moves files automatically, or move manually if the codemod cannot run). For large projects with many hardcoded paths in configs, tests, and CI, complete the upgrade first with `srcDir: '.'` and move to `app/` in a separate change.
-- **Coupled major upgrades**: Include module upgrades required for Nuxt 4 (`@pinia/nuxt` 0.x -> 1.x with `pinia` 2 -> 4, `@nuxt/test-utils` 4.x, etc.) within the migration scope. Verify version compatibility against each package's `peerDependencies` and list them in the report. Pinia 4 requires `@vue/devtools-api ^8.2.1` as a peer dependency (verified on `pinia` 4.1.0).
-- In Nuxt 4, the root `tsconfig.json` should use `references` pointing to `.nuxt/tsconfig.app.json`, `.nuxt/tsconfig.server.json`, `.nuxt/tsconfig.shared.json`, and `.nuxt/tsconfig.node.json` (do not `extends` `.nuxt/tsconfig.json`). You may add this if missing.
-- If `nuxt.config` lacks `compatibilityDate` (e.g., `'2026-11-01'`), add it to pin Nitro preset behavior by date.
+   | Change | How to Fix |
+   |---|---|
+   | `app/` is now `srcDir` | Move files into `app/` or set `srcDir: '.'` (moving is optional) |
+   | `useFetch` / `useAsyncData` sharing a key share `data` | Align `deep`, `transform`, `pick`, `getCachedData`, `default`, or use distinct keys (Item 42) |
+   | `data` is now a `shallowRef` | Pass `deep: true` if mutating nested properties (Item 43) |
+   | `data` and `error` default to `undefined` | Replace `=== null` checks with `status` or `!data.value` |
+   | `pending` is `true` only when `status === 'pending'` | Branch on `status === 'pending'` |
+   | Boolean `dedupe: true/false` removed | Use `'cancel'` / `'defer'` |
+   | `getCachedData(key, nuxtApp, ctx)` | Branch on `ctx.cause` |
+   | TypeScript split via project references | Remove `extends` of `.nuxt/tsconfig.json`; use `vue-tsc -b --noEmit` |
+   | `noUncheckedIndexedAccess: true` by default | Fix resulting type errors |
+   | Unhead v2 | Remove `hid`, `vmid`, `children`, `body` |
+   | `window.__NUXT__` removed | Use `useNuxtApp().payload` |
+   | Top-level `generate` removed | Use `nitro.prerender.routes` / `ignore` |
+
+   - **Moving to `app/` vs setting `srcDir: '.'`**: For small-to-medium projects, move to `app/` (the Nuxt 4 default; the codemod moves files automatically, or move manually if the codemod cannot run). For large projects with many hardcoded paths in configs, tests, and CI, complete the upgrade first with `srcDir: '.'` and move to `app/` in a separate change.
+   - **Coupled major upgrades**: Include module upgrades required for Nuxt 4 (`@pinia/nuxt` 0.x -> 1.x with `pinia` 2 -> 4, `@nuxt/test-utils` 4.x, etc.) within the migration scope. Verify version compatibility against each package's `peerDependencies` and list them in the report. Pinia 4 requires `@vue/devtools-api ^8.2.1` as a peer dependency (verified on `pinia` 4.1.0).
+   - In Nuxt 4, the root `tsconfig.json` should use `references` pointing to `.nuxt/tsconfig.app.json`, `.nuxt/tsconfig.server.json`, `.nuxt/tsconfig.shared.json`, and `.nuxt/tsconfig.node.json` (do not `extends` `.nuxt/tsconfig.json`). You may add this if missing.
+   - If `nuxt.config` lacks `compatibilityDate` (e.g., `'2026-11-01'`), add it to pin Nitro preset behavior by date.
 4. Pass type checking and tests. Because migration is a breaking change, confirm scope with the user before starting (proceed if explicitly requested).
 - Source: https://nuxt.com/docs/4.x/getting-started/upgrade
 

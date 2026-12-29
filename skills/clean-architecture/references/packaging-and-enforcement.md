@@ -21,7 +21,7 @@ Source: *"Screaming Architecture"* (2011 blog post), *Clean Architecture* Chapte
 At Levels 0–1, do not create directories for each circle. The only rule is to gather business decisions into files that import neither frameworks nor databases.
 
 ### Level 0 (e.g., small Python web app)
-```
+```text
 app/
 ├── inventory/
 │   ├── rules.py        # Pure functions: validation, state checks, calculations; stdlib only
@@ -33,7 +33,7 @@ app/
 - Do not create ports (`Protocol`) or DI wiring—`routes.py` may import `repository.py` directly.
 
 ### Level 1 (Two Zones: `core` vs. Everything Else)
-```
+```text
 app/
 ├── inventory/
 │   ├── core/           # Entities + Use Cases + Ports (stdlib only)
@@ -48,7 +48,7 @@ app/
 Because Next.js mandates `app/` for routing, keep `app/` thin as a delivery layer and place purpose-screaming feature directories directly under `src/`.
 
 ### Levels 0–1
-```
+```text
 src/
 ├── app/                           # Delivery layer: page.tsx / route.ts / calling Server Actions only
 │   └── inquiries/{page.tsx, new/page.tsx, [id]/edit/page.tsx}
@@ -62,7 +62,7 @@ src/
 When leveling up to Level 1, split into `inquiries/core/` (Entities, Use Cases, `InquiryRepository` interface) and `inquiries/infra/` (Drizzle implementation), and wire them in `src/composition.ts`.
 
 ### Level 2
-```
+```text
 src/
 ├── app/                           # Next.js (Frameworks & Drivers + Controller role)
 │   └── loans/actions.ts           # Calls getBorrowItem().execute(...) and maps result for UI
@@ -75,7 +75,7 @@ src/
 ```
 
 ## Mixed-Level Layout (Core Feature at Level 2, Supporting Features at Level 1)
-```
+```text
 src/library/
 ├── lending/                 # Level 2: domain / application / adapters
 ├── membership/              # Level 1: core / infra
@@ -90,7 +90,7 @@ In `import-linter`, split `layers` contracts by level (one contract for `lending
 Slice by feature (use-case group) first, then by circle inside each feature. For small apps, omit the feature level.
 
 ### Python
-```
+```text
 src/library/
 ├── lending/                    # Feature (screams purpose)
 │   ├── domain/                 # Entities (stdlib only)
@@ -106,7 +106,7 @@ src/library/
 Enforcement: `import-linter` (`layers` / `forbidden` contracts), `pytest-archon`, `tach`.
 
 ### TypeScript (Node.js / Express / NestJS)
-```
+```text
 src/
 ├── lending/
 │   ├── domain/            # member.ts, loan.ts, policy.ts
@@ -128,7 +128,7 @@ forbidden: [
 ```
 
 ### Go
-```
+```text
 internal/lending/domain/        # package domain
 internal/lending/usecase/       # Port interfaces defined on the consumer side (usecase)
 internal/lending/adapter/postgres/ adapter/http/
@@ -137,26 +137,26 @@ cmd/server/main.go              # Wiring
 Enforcement: `internal/` visibility, `go-arch-lint`, `depguard` (`golangci-lint`). Go's idiom of defining interfaces in the **consumer package** naturally implements DIP.
 
 ### Java / Kotlin
-```
+```text
 lending/domain, lending/application, lending/adapter/{web,persistence}, Main/Application
 ```
 Enforcement: Gradle/Maven multi-module builds (`domain` module has zero dependencies), JPMS `module-info.java` `exports`, `ArchUnit` (`layeredArchitecture()` / `onionArchitecture()`), Kotlin `internal`.
 
 ### C# / .NET
-```
+```text
 Library.Domain / Library.Application / Library.Infrastructure / Library.Web (separate csproj)
 ```
 Enforcement: Project reference direction (`Domain` references nothing), `internal` + `InternalsVisibleTo`, `NetArchTest`, `ArchUnitNET`.
 
 ### Rust
-```
+```text
 crates/domain  crates/application  crates/adapters  crates/app (bin, main.rs)
 ```
 For smaller apps that do not need a workspace, use `mod domain; mod application; mod adapters;` with `pub(crate)`.
 Enforcement: Workspace crate separation (zero external dependencies in `domain/Cargo.toml`). Ports are `trait`s; choose static dispatch (generics) vs. `dyn Trait` (`Box`/`Arc`) based on swap frequency.
 
 ### C (Embedded)
-```
+```text
 app/ (business logic, *.h interfaces)  hal/ (HAL headers & impl)  osal/  platform/<board>/  test/ (off-target fakes)
 ```
 Enforcement: Restrict include paths (hide `platform/` headers from `app/`), link-time implementation substitution.

@@ -17,7 +17,7 @@ Template: `assets/page-template.html` (follows this exact order).
 |---|---|---|
 | 1 | `<meta charset="utf-8">` | Must appear within the first 1024 bytes; place first |
 | 2 | `<meta name="viewport" content="width=device-width, initial-scale=1">` | Mobile viewport sizing |
-| 3 | `<title>` | `"Page Title | Site Name"`; unique per page |
+| 3 | `<title>` | `"Page Title \| Site Name"`; unique per page |
 | 4 | `<meta http-equiv="Content-Security-Policy">` (only when headers cannot be set) | Does not apply to resources loaded before it (`security.md`) |
 | 5 | `description`, `canonical`, Open Graph | Section 6 |
 | 6 | `<link rel="preload">` / `preconnect` (only when needed) | See `performance.md` |

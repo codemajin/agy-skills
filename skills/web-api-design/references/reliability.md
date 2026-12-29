@@ -28,7 +28,7 @@ Because `POST` and `PATCH` are not idempotent, retrying after a timeout can dupl
 
 ## 2. Implementing Idempotency Keys
 
-```
+```text
 storage_key   = (principal_id, endpoint, Idempotency-Key)   # prevents cross-principal collisions
 stored_record = request_hash (canonicalized body + hash), state (PROCESSING / DONE),
                 response_status, response_body, created_at, expires_at
@@ -68,7 +68,7 @@ HTTP/1.1 412 Precondition Failed        # someone else updated it first
 **Finalized standard**: Return `429 Too Many Requests` (RFC 6585) with `Retry-After` (seconds or HTTP-date).
 
 **Draft portion (as of 2026-11)**: `RateLimit-Policy` and `RateLimit` headers (`draft-ietf-httpapi-ratelimit-headers-11`, not an RFC). If included, treat them as informational and document their draft status:
-```
+```http
 RateLimit-Policy: "default";q=100;w=60
 RateLimit: "default";r=0;t=30
 Retry-After: 30

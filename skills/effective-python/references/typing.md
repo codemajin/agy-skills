@@ -18,8 +18,8 @@ Grounded in typing.python.org "Typing Best Practices", the official Python `typi
 
 ## Item 35: Abstract Types for Inputs, Concrete Types for Outputs
 ```python
-def total(prices: Iterable[Decimal]) -> Decimal: ...           # Accepts list, tuple, or generator
-def by_id(users: Sequence[User]) -> dict[str, User]: ...       # Concrete return type
+def total(prices: Iterable[Decimal]) -> Decimal: ...  # Accepts list, tuple, or generator
+def by_id(users: Sequence[User]) -> dict[str, User]: ...  # Concrete return type
 ```
 - Use read-only abstract types (`Iterable`, `Sequence`, `Mapping` from `collections.abc`) for non-mutating parameters; use `MutableSequence` / `MutableMapping` or concrete types when mutating.
 - Avoid union return types like `-> int | str` because they force `isinstance` checks on callers. Split into separate functions or use `@overload`.
@@ -36,7 +36,7 @@ def by_id(users: Sequence[User]) -> dict[str, User]: ...       # Concrete return
 | Legacy | Modern | Since |
 |---|---|---|
 | `List[int]`, `Dict[str, int]`, `Type[C]` | `list[int]`, `dict[str, int]`, `type[C]` | 3.9+ |
-| `Optional[int]`, `Union[int, str]` | `int | None`, `int | str` (`None` last) | 3.10+ |
+| `Optional[int]`, `Union[int, str]` | `int \| None`, `int \| str` (`None` last) | 3.10+ |
 | `typing.Callable`, `typing.Iterable` | `collections.abc.Callable`, `collections.abc.Iterable` | 3.9+ |
 | `T = TypeVar("T")` + `def f(x: T) -> T` | `def f[T](x: T) -> T` | 3.12+ |
 | `Alias: TypeAlias = list[int]` | `type Alias = list[int]` | 3.12+ |

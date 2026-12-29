@@ -24,6 +24,7 @@ async def read_item(
     q: Annotated[str | None, Query(max_length=50)] = None,
 ): ...
 
+
 # Don't
 async def read_item(item_id: int = Path(..., ge=1), q: str = Query(None)): ...
 ```
@@ -52,7 +53,7 @@ When the returned object differs from the public schema (e.g., returning an ORM 
 ```python
 @router.get("/{item_id}", response_model=ItemPublic)
 def read_item(item: ItemDep) -> Any:
-    return item          # Table model; fields not in ItemPublic are filtered out
+    return item  # Table model; fields not in ItemPublic are filtered out
 ```
 - Do not duplicate the same type in both the return annotation and `response_model` (Ruff `FAST001`).
 - For unions Pydantic cannot validate (e.g., `Response | dict`), set `response_model=None`.
@@ -70,19 +71,23 @@ class UserBase(SQLModel):
     email: EmailStr
     full_name: str | None = None
 
-class User(UserBase, table=True):        # Internal (DB)
+
+class User(UserBase, table=True):  # Internal (DB)
     id: int | None = Field(default=None, primary_key=True)
     hashed_password: str
     is_admin: bool = False
 
-class UserCreate(UserBase):              # Input: does not accept id or is_admin (prevents mass assignment)
+
+class UserCreate(UserBase):  # Input: does not accept id or is_admin (prevents mass assignment)
     model_config = ConfigDict(extra="forbid")  # Reject unknown fields with 422 instead of silently dropping them
     password: str = Field(min_length=12, max_length=128)
 
-class UserPublic(UserBase):              # Public
+
+class UserPublic(UserBase):  # Public
     id: int
 
-class UserUpdate(SQLModel):              # Partial update: all fields optional
+
+class UserUpdate(SQLModel):  # Partial update: all fields optional
     email: EmailStr | None = None
     full_name: str | None = None
 ```
@@ -99,13 +104,15 @@ Express constraints in types instead of writing manual `if len(name) > 100: rais
 from enum import StrEnum
 from pydantic import AnyUrl, BaseModel, EmailStr, Field
 
+
 class Band(StrEnum):
     QUEEN = "QUEEN"
     ACDC = "AC/DC"
 
+
 class UserIn(BaseModel):
     username: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")
-    email: EmailStr                     # Requires email-validator (included in fastapi[standard])
+    email: EmailStr  # Requires email-validator (included in fastapi[standard])
     age: int = Field(ge=18)
     band: Band | None = None
     website: AnyUrl | None = None
@@ -121,18 +128,20 @@ Sources: https://github.com/zhanymkanov/fastapi-best-practices#excessively-use-p
 
 ```python
 class Pagination(BaseModel):
-    model_config = ConfigDict(extra="forbid")   # Unknown query params return 422 (same syntax for SQLModel)
+    model_config = ConfigDict(extra="forbid")  # Unknown query params return 422 (same syntax for SQLModel)
     limit: int = Field(20, ge=1, le=100)
     offset: int = Field(0, ge=0)
+
 
 class DateRange(BaseModel):
     start: date
     end: date
 
+
 @app.get("/items/")
 def read_items(
     page: Annotated[Pagination, Query()],
-    period: Annotated[DateRange | None, Query()] = None,   # 0.159+: whole group optional
+    period: Annotated[DateRange | None, Query()] = None,  # 0.159+: whole group optional
     search: str | None = None,
 ): ...
 ```
@@ -150,6 +159,7 @@ Sources: bundled official skill `parameter-models.md`, https://fastapi.tiangolo.
 @app.post("/items/")
 async def create_items(items: Annotated[list[int], Field(min_length=1), Body()]): ...
 
+
 # Don't
 class ItemList(RootModel[Annotated[list[int], Field(min_length=1)]]): ...
 ```
@@ -164,8 +174,10 @@ Do not branch on `request.method` inside `@app.api_route("/items", methods=["GET
 ```python
 @router.patch("/{item_id}", response_model=ItemPublic)
 def update_item(item: ItemDep, data: ItemUpdate, session: SessionDep) -> Any:
-    item.sqlmodel_update(data.model_dump(exclude_unset=True))   # For SQLAlchemy, loop with setattr
-    session.add(item); session.commit(); session.refresh(item)
+    item.sqlmodel_update(data.model_dump(exclude_unset=True))  # For SQLAlchemy, loop with setattr
+    session.add(item)
+    session.commit()
+    session.refresh(item)
     return item
 ```
 Without `exclude_unset=True`, omitted fields overwrite existing values with `None`.
@@ -173,7 +185,7 @@ Without `exclude_unset=True`, omitted fields overwrite existing values with `Non
 ```python
 class ItemUpdate(SQLModel):
     name: str | None = Field(default=None, min_length=1)
-    description: str | None = None          # Nullable; clearing with null is allowed
+    description: str | None = None  # Nullable; clearing with null is allowed
 
     @field_validator("name", mode="before")
     @classmethod

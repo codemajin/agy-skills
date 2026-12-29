@@ -110,6 +110,7 @@ If a migration file contains changes not mentioned in the user's request (indexe
 | `SET NOT NULL` skips scan when validated `CHECK (col IS NOT NULL)` exists | 12+ |
 | `UNIQUE NULLS NOT DISTINCT`, `ON DELETE SET NULL (cols)`, `security_invoker` views | 15+ |
 | Direct `NOT NULL NOT VALID`, `uuidv7()`, `VIRTUAL` generated columns (default), `WITHOUT OVERLAPS` | 18+ |
+
 On PostgreSQL 17 and earlier, avoid PG18-only features (e.g., use the `CHECK` path for `SET NOT NULL`).
 
 ## 4. Recipes (MySQL)

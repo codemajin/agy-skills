@@ -6,7 +6,10 @@ Repository harness for `agy-skills` — an Antigravity CLI plugin bundling publi
 
 - `plugin.json` — Plugin manifest (`name`, `version`, metadata).
 - `skills/<skill-name>/` — **Distributed plugin skills** shipped to end users via `agy plugin install`.
-- `.agents/` — **Repository-internal customizations** (`AGENTS.md`, `rules/`, `skills/`, `agents/`, `hooks.json`) used only while developing this repository.
+- `.agents/` — **Repository-internal customizations** (`AGENTS.md`, `rules/`, `skills/`, `agents/`, `hooks.json`, `hooks/`) used only while developing this repository.
+- `DEVELOPMENT.md` — OS-independent local toolchain and linter setup guide (`mise`, `uv`, `npm`, `go`, `shellcheck`).
+- `mise.toml` / `package.json` / `pyproject.toml` — Local dev toolchains (Node.js & Go via `mise`; `markdownlint-cli2` & `textlint` via `npm`; `ruff` & `pyright` via `uv`).
+- `.markdownlint-cli2.jsonc` / `.textlintrc.json` — Markdown and English prose linter configurations tuned for Agent Skills.
 - `.github/` — CI workflows (`workflows/validate.yml`) and Dependabot config.
 - `README.md` — Public plugin documentation and skill catalog.
 
@@ -25,6 +28,26 @@ Local directories `issues/` and `research/` are gitignored; do not commit them o
 - `SKILL.md` frontmatter supports **only** `name` and `description`. Do not use Claude Code-specific keys (`allowed-tools`, `disable-model-invocation`, `context`, `model`, `paths`).
 - Antigravity does **not** expand `$ARGUMENTS`, `$0`, `$1`, or `${CLAUDE_SKILL_DIR}` in `SKILL.md`; describe parameters in plain text.
 - `.agents/rules/*.md` files **must** include a YAML frontmatter `trigger` key (`always_on`, `model_decision`, or `glob` with `globs`), or they are silently ignored. Rule discovery is one level deep (no subdirectories).
+
+## Auto-Lint Lifecycle Hook
+
+`.agents/hooks.json` registers a `PostToolUse` hook (`.agents/hooks/auto_lint.py`) on `write_file` and `edit_file` to provide immediate lint feedback after edits:
+
+- **Skills (`skills/<name>/**`, `.agents/skills/<name>/**`)**:
+  - Always runs `check_skill.py --target antigravity --min-severity medium` (run without `--min-severity` manually to inspect `low` suggestions as well).
+  - Runs `py_compile` (with a temporary `.pyc` path) plus optional `ruff` and `pyright` on `*.py`.
+  - Runs optional `markdownlint-cli2` (`.markdownlint-cli2.jsonc`) and `textlint` (`.textlintrc.json`) on `*.md`, and optional `shellcheck` on `*.sh`.
+  - Runs optional `agy plugin validate --strict` when a public `skills/<name>/SKILL.md` is edited.
+- **Repo config files**:
+  - `plugin.json`: JSON / required-field check + optional `agy plugin validate --strict`.
+  - `.agents/hooks.json`: JSON syntax check; `.agents/hooks/*.py`: `py_compile` + optional `ruff` and `pyright`; `.agents/hooks/*.sh`: optional `shellcheck`.
+  - `.github/workflows/*.yml`: optional `actionlint`.
+- **Other files**: Skipped immediately (`{}`).
+- **Graceful degradation**: Repo-local binaries (`node_modules/.bin/`, `.venv/bin/`) are resolved automatically. If an optional external linter is not installed locally, the hook logs a setup hint to `stderr` and continues without blocking.
+
+### Optional Local Linter Setup
+
+See `DEVELOPMENT.md` for the full OS-independent setup guide (`mise install`, `npm install`, `go install ...actionlint@latest`, `uv sync`).
 
 ## Required Verification
 

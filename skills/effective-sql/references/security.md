@@ -33,11 +33,12 @@ SELECT id FROM orders ORDER BY id LIMIT $1;
 SORT_COLUMNS = {"created": "o.created_at", "total": "o.total", "id": "o.id"}
 SORT_DIRS = {"asc": "ASC", "desc": "DESC"}
 
+
 def list_orders(cur, sort: str, direction: str, after: tuple | None):
     col = SORT_COLUMNS.get(sort)
     dir_ = SORT_DIRS.get(direction.lower())
     if col is None or dir_ is None:
-        raise ValueError("invalid sort")             # return 400
+        raise ValueError("invalid sort")  # return 400
     # Only allow-listed constants are interpolated; all data values (after, limit) are bound
     sql = f"SELECT o.id, o.total FROM orders o ORDER BY {col} {dir_}, o.id {dir_} LIMIT %s"
     cur.execute(sql, (50,))
@@ -66,6 +67,7 @@ EXECUTE format('SELECT count(*) FROM %I.%I WHERE owner = $1', 'app', tabname)
 ```python
 def like_escape(s: str) -> str:
     return s.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
 
 cur.execute("SELECT id, name FROM products WHERE name ILIKE %s ESCAPE '\\'", (f"%{like_escape(q)}%",))
 ```

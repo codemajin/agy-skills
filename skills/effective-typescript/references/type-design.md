@@ -118,7 +118,7 @@ export function parseUserId(s: string): UserId {
 |---|---|
 | Known, finite keys | `Record<Key, V>` (where `Key` is a literal union) or explicit properties |
 | Keys added/removed dynamically at runtime | `Map<K, V>` |
-| Truly arbitrary keys | `Record<string, V>` (lookup yields `V | undefined` under `noUncheckedIndexedAccess`) |
+| Truly arbitrary keys | `Record<string, V>` (lookup yields `V \| undefined` under `noUncheckedIndexedAccess`) |
 | Array-like structures | Arrays, tuples, or `ArrayLike<T>` instead of numeric index signatures |
 
 ## References

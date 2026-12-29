@@ -114,7 +114,7 @@ Add a **brief** summary of security-relevant points alongside your implementatio
 
 Order findings from highest to lowest severity. If no issues are found, state "No findings" and specify the scope reviewed.
 
-```markdown
+````markdown
 ## Security Review Results
 
 Scope reviewed: <files, entry points, and categories>
@@ -130,7 +130,7 @@ Scope reviewed: <files, entry points, and categories>
 - Additional Defense-in-Depth (optional): <e.g., CSP, rate limiting>
 
 ### Positive Observations (optional, brief)
-```
+````
 
 Severity guidelines:
 - **Critical**: Unauthenticated remote code execution, full data disclosure/tampering, authentication bypass

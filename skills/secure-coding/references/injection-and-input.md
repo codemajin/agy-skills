@@ -92,9 +92,10 @@ ps.setString(1, email);
 - If you must use user input, **canonicalize and verify the resolved path stays inside the base directory**:
   ```python
   from pathlib import Path
+
   BASE = Path("/srv/files").resolve()
   target = (BASE / user_name).resolve()
-  if not target.is_relative_to(BASE):   # Python 3.9+
+  if not target.is_relative_to(BASE):  # Python 3.9+
       raise PermissionError("invalid path")
   ```
   ```javascript
@@ -190,6 +191,7 @@ Applies whenever a server fetches a user-supplied URL (webhooks, URL previews, i
 import ipaddress, socket
 from urllib.parse import urlsplit
 
+
 def resolve_public_ip(url: str) -> tuple[str, str]:
     u = urlsplit(url)
     if u.scheme not in ("https",) or not u.hostname:
@@ -201,7 +203,7 @@ def resolve_public_ip(url: str) -> tuple[str, str]:
             ip = ip.ipv4_mapped
         if not ip.is_global or ip.is_multicast:
             raise ValueError("destination not allowed")
-    return u.hostname, str(next(iter(ips)))   # Connect to this IP (with redirects disabled)
+    return u.hostname, str(next(iter(ips)))  # Connect to this IP (with redirects disabled)
 ```
 Existing libraries/tools: Python `advocate` (check maintenance status), Node `ssrf-req-filter` / `request-filtering-agent`, Go `code.dny.dev/ssrf`, or a dedicated egress proxy (e.g., Smokescreen).
 

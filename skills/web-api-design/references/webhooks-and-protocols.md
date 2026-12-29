@@ -10,7 +10,7 @@ Default to the Standard Webhooks specification for webhook formats (unless you a
 ## 1. Sending Webhooks
 
 **Headers and Signatures**
-```
+```http
 webhook-id: msg_2KWPBgLlAfxdpx2AI54pPJ85f4W      # unique ID preserved across retries
 webhook-timestamp: 1762335000                  # Unix seconds
 webhook-signature: v1,K5oZfzN95Z9UVu1EsfQmfVNQhnkZ2pj9o9NDN/H/pI4=
@@ -45,13 +45,12 @@ webhook-signature: v1,K5oZfzN95Z9UVu1EsfQmfVNQhnkZ2pj9o9NDN/H/pI4=
 ```python
 import base64, hashlib, hmac, time
 
+
 def verify(secret: str, msg_id: str, ts: str, body: bytes, sig_header: str, tolerance=300) -> bool:
     if abs(time.time() - int(ts)) > tolerance:
         return False
     key = base64.b64decode(secret.removeprefix("whsec_"))
-    expected = base64.b64encode(
-        hmac.new(key, f"{msg_id}.{ts}.".encode() + body, hashlib.sha256).digest()
-    ).decode()
+    expected = base64.b64encode(hmac.new(key, f"{msg_id}.{ts}.".encode() + body, hashlib.sha256).digest()).decode()
     for part in sig_header.split():
         version, _, sig = part.partition(",")
         if version == "v1" and hmac.compare_digest(sig, expected):

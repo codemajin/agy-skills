@@ -1,0 +1,6 @@
+# Toolchain versions for repository development (https://mise.jdx.dev)
+# Python dependencies are managed separately with uv (see pyproject.toml).
+
+[tools]
+node = "lts"
+go = "1.25"

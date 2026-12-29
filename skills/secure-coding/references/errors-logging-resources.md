@@ -23,6 +23,8 @@ def is_allowed(user, resource):
         return authz_client.check(user, resource)
     except Exception:
         return True
+
+
 # GOOD
 def is_allowed(user, resource):
     try:

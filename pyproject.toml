@@ -1,0 +1,50 @@
+[project]
+name = "agy-skills-dev"
+version = "0.0.0"
+description = "Development tooling for agy-skills (Python linting and type checking)"
+requires-python = ">=3.14"
+
+[dependency-groups]
+dev = [
+  "ruff>=0.9.0",
+  "pyright>=1.1.390",
+]
+
+[tool.uv]
+package = false
+# Supply-chain protection: ignore distributions published within the last 7 days.
+exclude-newer = "7 days"
+
+[tool.ruff]
+target-version = "py314"
+line-length = 120
+
+[tool.ruff.lint]
+select = [
+  "E",   # pycodestyle errors
+  "W",   # pycodestyle warnings
+  "F",   # Pyflakes (undefined names, unused imports/variables)
+  "I",   # isort (import sorting)
+  "B",   # flake8-bugbear (common bugs and design issues)
+  "UP",  # pyupgrade (Python 3.14 syntax modernization)
+  "SIM", # flake8-simplify (resource/control-flow simplifications)
+  "S",   # flake8-bandit (security checks)
+  "RUF", # Ruff-specific rules (unused noqa, etc.)
+]
+ignore = [
+  "E501", # Line length: skill checker scripts contain dense regexes and diagnostic tables
+  "E701", # Multiple statements on one line (colon): used in compact checker scripts
+  "E702", # Multiple statements on one line (semicolon): used in compact checker scripts
+  "S603", # subprocess without shell=True: hooks/CLI helpers safely pass arg lists (S602 stays enabled)
+  "S607", # Partial executable path: CLI helpers resolve tools from PATH
+]
+
+[tool.ruff.lint.per-file-ignores]
+"**/tests/**/*.py" = ["S101"]       # Allow assert in test files
+"skills/monkey-test/**/*.py" = ["S311"] # Non-cryptographic RNG is intentional for fuzz/monkey testing
+
+[tool.pyright]
+pythonVersion = "3.14"
+typeCheckingMode = "standard"
+include = [".agents/hooks", ".agents/skills", "skills"]
+exclude = ["skills/*/assets"]

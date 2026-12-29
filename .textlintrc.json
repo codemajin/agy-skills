@@ -1,0 +1,15 @@
+{
+  "rules": {
+    "common-misspellings": true,
+    "write-good": {
+      "passive": false,
+      "adverb": false,
+      "weasel": false,
+      "tooWordy": false,
+      "so": false,
+      "thereIs": false,
+      "illusion": true,
+      "cliches": true
+    }
+  }
+}

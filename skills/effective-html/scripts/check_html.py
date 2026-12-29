@@ -22,6 +22,7 @@ Notes:
 - Skips checks on attribute values containing template syntax ({{ }}, {% %}, <% %>).
 - JSX / Vue SFCs are out of scope (use html-validate or html-eslint).
 """
+
 from __future__ import annotations
 
 import argparse
@@ -30,13 +31,16 @@ import hashlib
 import json
 import re
 import sys
-from dataclasses import dataclass, asdict
+from dataclasses import asdict, dataclass
 from html.parser import HTMLParser
 from pathlib import Path
 
 RULES: dict[str, tuple[str, str]] = {
     # id: (severity, description)
-    "DOC001": ("medium", "<html> is missing a lang attribute (needed for screen-reader language detection; WCAG 3.1.1)"),
+    "DOC001": (
+        "medium",
+        "<html> is missing a lang attribute (needed for screen-reader language detection; WCAG 3.1.1)",
+    ),
     "DOC002": ("low", "<meta charset> is missing or not the first element in <head>"),
     "DOC003": ("low", "<meta name=viewport> is missing"),
     "DOC004": ("medium", "viewport disables zooming (user-scalable=no or maximum-scale<2; WCAG 1.4.4)"),
@@ -45,27 +49,42 @@ RULES: dict[str, tuple[str, str]] = {
     "DOC007": ("low", "Obsolete/deprecated element used (center, font, marquee, etc.)"),
     "DOC008": ("medium", "Duplicate id attribute (breaks label[for] and aria-* references)"),
     "DOC009": ("low", "<title> is missing or empty"),
-    "A11Y001": ("high", "<img> is missing alt attribute (use alt=\"\" if decorative)"),
+    "A11Y001": ("high", '<img> is missing alt attribute (use alt="" if decorative)'),
     "A11Y002": ("high", "Non-interactive element (div/span/etc.) has onclick handler; use <button> or <a href>"),
     "A11Y003": ("medium", "Positive tabindex breaks focus order (use only 0 or -1)"),
     "A11Y004": ("low", "<dialog> should not have a tabindex attribute"),
     "A11Y005": ("high", "Form control has no accessible label (<label>, aria-label, or aria-labelledby)"),
     "A11Y006": ("medium", "<iframe> is missing a title attribute"),
-    "A11Y007": ("high", "Focusable element has aria-hidden=\"true\" or role=presentation/none"),
+    "A11Y007": ("high", 'Focusable element has aria-hidden="true" or role=presentation/none'),
     "A11Y008": ("medium", "<a> without href used as a click control (use <button>)"),
     "A11Y009": ("medium", "Button or link has no accessible name (no text, aria-label, or image with alt)"),
     "SEC001": ("medium", "Inline event handler attribute (on*); incompatible with strict CSP (use addEventListener)"),
     "SEC002": ("high", "javascript: URL in href / src / action / formaction"),
-    "SEC003": ("medium", "Inline <script> without nonce or matching meta CSP hash (blocked by strict CSP; use --ignore SEC003 if allowed via HTTP header hash)"),
+    "SEC003": (
+        "medium",
+        "Inline <script> without nonce or matching meta CSP hash (blocked by strict CSP; use --ignore SEC003 if allowed via HTTP header hash)",
+    ),
     "SEC004": ("medium", "Third-party script or stylesheet is missing integrity (SRI)"),
     "SEC005": ("medium", "Third-party resource with integrity is missing crossorigin (SRI verification will fail)"),
     "SEC006": ("medium", "<iframe> is missing sandbox attribute (third-party origin or srcdoc)"),
-    "SEC007": ("medium", "sandbox combines allow-scripts and allow-same-origin (same-origin frames can escape sandbox)"),
-    "SEC008": ("medium", "<meta> CSP contains frame-ancestors / report-uri / sandbox (ignored in <meta>; send via HTTP header)"),
+    "SEC007": (
+        "medium",
+        "sandbox combines allow-scripts and allow-same-origin (same-origin frames can escape sandbox)",
+    ),
+    "SEC008": (
+        "medium",
+        "<meta> CSP contains frame-ancestors / report-uri / sandbox (ignored in <meta>; send via HTTP header)",
+    ),
     "SEC009": ("high", "CSP contains 'unsafe-inline' (without nonce/hash) or 'unsafe-eval'"),
     "SEC010": ("medium", "Insecure http:// subresource or form action (mixed content / plaintext transmission)"),
-    "SEC011": ("medium", "Inline script uses an HTML injection sink (innerHTML / outerHTML / insertAdjacentHTML / document.write); use textContent or setHTML / DOMPurify for untrusted values"),
-    "PERF001": ("high", "Likely LCP candidate image has loading=lazy (fetchpriority=high, hero-like class, or first content image)"),
+    "SEC011": (
+        "medium",
+        "Inline script uses an HTML injection sink (innerHTML / outerHTML / insertAdjacentHTML / document.write); use textContent or setHTML / DOMPurify for untrusted values",
+    ),
+    "PERF001": (
+        "high",
+        "Likely LCP candidate image has loading=lazy (fetchpriority=high, hero-like class, or first content image)",
+    ),
     "PERF002": ("low", "3 or more images have fetchpriority=high (limit to 1-2)"),
     "PERF003": ("low", "<img> is missing width or height (causes CLS)"),
     "PERF004": ("medium", "Synchronous external <script> in <head> (add defer, async, or type=module)"),
@@ -77,7 +96,23 @@ RULES: dict[str, tuple[str, str]] = {
 }
 
 SEV_ORDER = {"high": 0, "medium": 1, "low": 2}
-OBSOLETE = {"center", "font", "marquee", "blink", "big", "strike", "tt", "frame", "frameset", "acronym", "applet", "basefont", "dir", "isindex", "nobr"}
+OBSOLETE = {
+    "center",
+    "font",
+    "marquee",
+    "blink",
+    "big",
+    "strike",
+    "tt",
+    "frame",
+    "frameset",
+    "acronym",
+    "applet",
+    "basefont",
+    "dir",
+    "isindex",
+    "nobr",
+}
 NON_INTERACTIVE_CLICKABLE = {"div", "span", "li", "td", "tr", "p", "img", "section", "article", "label", "i", "svg"}
 LABELABLE_SKIP_TYPES = {"hidden", "submit", "button", "reset", "image"}
 VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
@@ -151,8 +186,8 @@ class Checker(HTMLParser):
         return self.getpos()[0]
 
     # ---- parser callbacks ----
-    def handle_starttag(self, tag, attrs_list):
-        a = {k.lower(): (v if v is not None else "") for k, v in attrs_list}
+    def handle_starttag(self, tag, attrs):
+        a = {k.lower(): (v if v is not None else "") for k, v in attrs}
         ln = self.line
         self._common_attr_checks(tag, a, ln)
 
@@ -167,11 +202,10 @@ class Checker(HTMLParser):
             if "onunload" in a:
                 self.add("PERF005", ln, "<body onunload>")
 
-        if self.in_head and tag not in ("head",):
-            if not self.head_first_tag_seen:
-                self.head_first_tag_seen = True
-                if tag == "meta" and "charset" in a:
-                    self.charset_ok = True
+        if self.in_head and tag not in ("head",) and not self.head_first_tag_seen:
+            self.head_first_tag_seen = True
+            if tag == "meta" and "charset" in a:
+                self.charset_ok = True
 
         handler = getattr(self, f"_start_{tag}", None)
         if handler:
@@ -273,13 +307,23 @@ class Checker(HTMLParser):
             if self.fetch_high == 3:
                 self.add("PERF002", ln)
         hint = " ".join([a.get("class", ""), a.get("id", ""), a.get("src", "")]).lower()
-        decorative = bool(re.search(r"logo|icon|avatar|sprite|badge", hint)) or any(t in self.stack for t in ("header", "nav", "footer"))
+        decorative = bool(re.search(r"logo|icon|avatar|sprite|badge", hint)) or any(
+            t in self.stack for t in ("header", "nav", "footer")
+        )
         hero_like = bool(re.search(r"hero|banner|main-visual|mainvisual|\bkv\b|cover", hint))
         first_content = self.seen_body and not decorative and not self.first_body_img_seen
         if first_content:
             self.first_body_img_seen = True
         if lazy and (high or hero_like or first_content):
-            why = "fetchpriority=high" if high else ("hero-like class/id" if hero_like else "first content image in body (safe to ignore if below the fold)")
+            why = (
+                "fetchpriority=high"
+                if high
+                else (
+                    "hero-like class/id"
+                    if hero_like
+                    else "first content image in body (safe to ignore if below the fold)"
+                )
+            )
             self.add("PERF001", ln, why)
         self._check_srcset(a, ln)
         self._check_http(a.get("src"), ln)
@@ -310,17 +354,27 @@ class Checker(HTMLParser):
                     self.add("SEC004", ln, src[:80])
                 elif "crossorigin" not in a:
                     self.add("SEC005", ln, src[:80])
-            if self.in_head and "defer" not in a and "async" not in a and typ != "module" and typ not in DATA_SCRIPT_TYPES and typ != "speculationrules":
+            if (
+                self.in_head
+                and "defer" not in a
+                and "async" not in a
+                and typ != "module"
+                and typ not in DATA_SCRIPT_TYPES
+                and typ != "speculationrules"
+            ):
                 self.add("PERF004", ln, src[:80])
             self._check_http(src, ln)
 
     def _end_script(self, body: str):
         info = self.in_script
+        if info is None:
+            return
         a = info["attrs"]
         typ = a.get("type", "").lower()
-        if not a.get("src") and body.strip() and typ not in DATA_SCRIPT_TYPES:
-            if "nonce" not in a:
-                self.pending_inline.append((info["line"], (typ or "classic") + ": " + body.strip()[:50].replace("\n", " "), body))
+        if not a.get("src") and body.strip() and typ not in DATA_SCRIPT_TYPES and "nonce" not in a:
+            self.pending_inline.append(
+                (info["line"], (typ or "classic") + ": " + body.strip()[:50].replace("\n", " "), body)
+            )
         if not a.get("src") and typ not in DATA_SCRIPT_TYPES and typ != "speculationrules":
             m = re.search(r"\.(innerHTML|outerHTML)\s*\+?=|\.insertAdjacentHTML\s*\(|document\.write(ln)?\s*\(", body)
             if m:
@@ -366,9 +420,8 @@ class Checker(HTMLParser):
         typ = a.get("type", "text").lower()
         if typ not in LABELABLE_SKIP_TYPES:
             self.controls.append((ln, "input", a, self.label_depth > 0))
-        if typ in ("submit", "button", "reset") and not (a.get("value") or a.get("aria-label")):
-            if typ == "button":
-                self.add("A11Y009", ln, "<input type=button> has no value")
+        if typ == "button" and not (a.get("value") or a.get("aria-label")):
+            self.add("A11Y009", ln, "<input type=button> has no value")
         if typ == "image" and "alt" not in a:
             self.add("A11Y001", ln, "<input type=image>")
         if typ == "password":
@@ -430,7 +483,11 @@ class Checker(HTMLParser):
             self.add("PERF006", ln)
 
     def _check_http(self, url, ln):
-        if url and url.strip().lower().startswith("http://") and not re.match(r"http://(localhost|127\.0\.0\.1)", url.strip(), re.I):
+        if (
+            url
+            and url.strip().lower().startswith("http://")
+            and not re.match(r"http://(localhost|127\.0\.0\.1)", url.strip(), re.I)
+        ):
             self.add("SEC010", ln, url[:80])
 
     def _check_csp(self, policy: str, ln: int, meta: bool):
@@ -487,7 +544,7 @@ class Checker(HTMLParser):
                 or is_templated(a.get("id"))
             )
             if not named:
-                self.add("A11Y005", ln, f"<{tag} name=\"{a.get('name', '')}\">")
+                self.add("A11Y005", ln, f'<{tag} name="{a.get("name", "")}">')
 
 
 def check_file(path: Path, ignore: set[str]) -> list[Finding]:

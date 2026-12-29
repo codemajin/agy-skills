@@ -23,7 +23,7 @@
 
 Single-repository layout split by service (Google Cloud recommended layout):
 
-```
+```text
 infra/
 ├── modules/                    # Org-wide shared modules (may also live in separate repos)
 │   └── postgres/

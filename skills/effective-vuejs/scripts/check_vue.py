@@ -23,6 +23,7 @@ Usage:
 
 Exit codes: 0 = no findings at/above min-severity / 1 = findings detected / 2 = argument or read error
 """
+
 from __future__ import annotations
 
 import argparse
@@ -74,8 +75,10 @@ class Checker:
         m = re.search(r"(\d+)(?:\.(\d+|x))?(?:\.(\d+|x))?", spec)
         if not m:
             return None
-        parts = [m.group(1), m.group(2) or "0", m.group(3) or "0"]
-        return tuple(int(p) if p.isdigit() else 0 for p in parts)
+        p0 = int(m.group(1))
+        p1 = int(m.group(2)) if m.group(2) and m.group(2).isdigit() else 0
+        p2 = int(m.group(3)) if m.group(3) and m.group(3).isdigit() else 0
+        return (p0, p1, p2)
 
     # ---------- package.json ----------
     def check_package(self):
@@ -84,13 +87,13 @@ class Checker:
             return
         try:
             with open(path, encoding="utf-8") as f:
-                pkg = json.load(f)
+                text = f.read()
+            pkg = json.loads(text)
         except (OSError, json.JSONDecodeError) as e:
-            raise SystemExit(f"Failed to read package.json: {e}")
+            raise SystemExit(f"Failed to read package.json: {e}") from e
         deps = {}
         for k in ("dependencies", "devDependencies", "peerDependencies"):
             deps.update(pkg.get(k) or {})
-        text = open(path, encoding="utf-8").read()
 
         def line_for(name):
             i = text.find(f'"{name}"')
@@ -99,37 +102,79 @@ class Checker:
         if "nuxt" in deps:
             self.is_nuxt = True
             v = self.major_minor_patch(deps["nuxt"])
-            if v and v != ("latest",):
+            if v and len(v) == 3:
                 if v[0] < 4:
-                    self.add("VUE001", "high", 2, path, line_for("nuxt"),
-                             f"nuxt {deps['nuxt']}: Nuxt 3 and earlier are EOL (Nuxt 3 EOL: 2026-07-31). Migrate to Nuxt 4")
+                    self.add(
+                        "VUE001",
+                        "high",
+                        2,
+                        path,
+                        line_for("nuxt"),
+                        f"nuxt {deps['nuxt']}: Nuxt 3 and earlier are EOL (Nuxt 3 EOL: 2026-07-31). Migrate to Nuxt 4",
+                    )
                 elif v < (4, 5, 1):
-                    self.add("VUE006", "high", 6, path, line_for("nuxt"),
-                             f"nuxt {deps['nuxt']}: versions below 4.5.1 lack server-side RCE and related fixes. Upgrade to latest 4.x")
+                    self.add(
+                        "VUE006",
+                        "high",
+                        6,
+                        path,
+                        line_for("nuxt"),
+                        f"nuxt {deps['nuxt']}: versions below 4.5.1 lack server-side RCE and related fixes. Upgrade to latest 4.x",
+                    )
                 elif v < (4, 6, 4):
-                    self.add("VUE006", "medium", 6, path, line_for("nuxt"),
-                             f"nuxt {deps['nuxt']}: may lack 4.6.3 / 4.6.4 security fixes. Check for the latest patch")
+                    self.add(
+                        "VUE006",
+                        "medium",
+                        6,
+                        path,
+                        line_for("nuxt"),
+                        f"nuxt {deps['nuxt']}: may lack 4.6.3 / 4.6.4 security fixes. Check for the latest patch",
+                    )
         if "vue" in deps:
             v = self.major_minor_patch(deps["vue"])
-            if v and v != ("latest",) and (v[0] < 3 or (v[0] == 3 and v[1] < 5)):
-                self.add("VUE004", "medium", 1, path, line_for("vue"),
-                         f"vue {deps['vue']}: below 3.5, reactive props destructure, useTemplateRef, and useId are unavailable (or behave differently)")
+            if v and len(v) == 3 and (v[0] < 3 or (v[0] == 3 and v[1] < 5)):
+                self.add(
+                    "VUE004",
+                    "medium",
+                    1,
+                    path,
+                    line_for("vue"),
+                    f"vue {deps['vue']}: below 3.5, reactive props destructure, useTemplateRef, and useId are unavailable (or behave differently)",
+                )
         ts = deps.get("typescript")
         if ts and ("vue-tsc" in deps or self.is_nuxt):
             v = self.major_minor_patch(ts)
-            if not ts.startswith("npm:@typescript/typescript6") and v and (v == ("latest",) or v[0] >= 7):
-                self.add("VUE002", "high", 3, path, line_for("typescript"),
-                         f"typescript {ts} with vue-tsc / nuxi typecheck: vue-tsc fails with "
-                         "ERR_PACKAGE_PATH_NOT_EXPORTED on TypeScript 7. Pin ~6.0.3 or alias typescript to @typescript/typescript6")
+            if not ts.startswith("npm:@typescript/typescript6") and v and (len(v) == 1 or v[0] >= 7):
+                self.add(
+                    "VUE002",
+                    "high",
+                    3,
+                    path,
+                    line_for("typescript"),
+                    f"typescript {ts} with vue-tsc / nuxi typecheck: vue-tsc fails with "
+                    "ERR_PACKAGE_PATH_NOT_EXPORTED on TypeScript 7. Pin ~6.0.3 or alias typescript to @typescript/typescript6",
+                )
         if "vuex" in deps:
-            self.add("VUE003", "low", 35, path, line_for("vuex"),
-                     "vuex is in maintenance mode. Use Pinia for new code; only propose migrating existing stores")
+            self.add(
+                "VUE003",
+                "low",
+                35,
+                path,
+                line_for("vuex"),
+                "vuex is in maintenance mode. Use Pinia for new code; only propose migrating existing stores",
+            )
         if "@pinia/nuxt" in deps and "pinia" in deps:
             pn = self.major_minor_patch(deps["@pinia/nuxt"])
             p = self.major_minor_patch(deps["pinia"])
-            if pn and p and pn != ("latest",) and p != ("latest",) and pn[0] >= 1 and p < (4, 1, 0):
-                self.add("VUE005", "medium", 34, path, line_for("@pinia/nuxt"),
-                         f"@pinia/nuxt {deps['@pinia/nuxt']} requires pinia ^4.1.0 (found pinia {deps['pinia']})")
+            if pn and p and len(pn) == 3 and len(p) == 3 and pn[0] >= 1 and p < (4, 1, 0):
+                self.add(
+                    "VUE005",
+                    "medium",
+                    34,
+                    path,
+                    line_for("@pinia/nuxt"),
+                    f"@pinia/nuxt {deps['@pinia/nuxt']} requires pinia ^4.1.0 (found pinia {deps['pinia']})",
+                )
 
     # ---------- nuxt.config ----------
     def check_nuxt_config(self):
@@ -138,7 +183,8 @@ class Checker:
             if not os.path.isfile(path):
                 continue
             self.is_nuxt = True
-            text = open(path, encoding="utf-8").read()
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
             m = re.search(r"runtimeConfig\s*:\s*\{", text)
             if m:
                 block = self._brace_block(text, m.end() - 1)
@@ -148,15 +194,28 @@ class Checker:
                     base = m.end() - 1 + pm.end() - 1
                     for km in re.finditer(r"([A-Za-z_$][\w$]*)\s*:", pub):
                         key = km.group(1)
-                        if re.search(r"secret|token|password|passwd|private|api_?key|apikey|credential", key, re.I) \
-                                and not re.search(r"public_?key|publishable|site_?key", key, re.I):
-                            self.add("VUE113", "critical", 57, path, self.line_of(text, base + km.start()),
-                                     f"runtimeConfig.public.{key}: public values are sent to the client. Move secrets to top-level (private) runtimeConfig")
+                        if re.search(
+                            r"secret|token|password|passwd|private|api_?key|apikey|credential", key, re.I
+                        ) and not re.search(r"public_?key|publishable|site_?key", key, re.I):
+                            self.add(
+                                "VUE113",
+                                "critical",
+                                57,
+                                path,
+                                self.line_of(text, base + km.start()),
+                                f"runtimeConfig.public.{key}: public values are sent to the client. Move secrets to top-level (private) runtimeConfig",
+                            )
             self._check_dedupe(path, text)
             gm = re.search(r"^\s{2}generate\s*:", text, re.M)
             if gm:
-                self.add("VUE120", "medium", 2, path, self.line_of(text, gm.start()),
-                         "Top-level generate was removed in Nuxt 4. Use nitro.prerender.routes / ignore (or routeRules prerender)")
+                self.add(
+                    "VUE120",
+                    "medium",
+                    2,
+                    path,
+                    self.line_of(text, gm.start()),
+                    "Top-level generate was removed in Nuxt 4. Use nitro.prerender.routes / ignore (or routeRules prerender)",
+                )
 
     @staticmethod
     def _brace_block(text: str, open_pos: int) -> str:
@@ -168,15 +227,21 @@ class Checker:
             elif c == "}":
                 depth -= 1
                 if depth == 0:
-                    return text[open_pos:i + 1]
+                    return text[open_pos : i + 1]
         return text[open_pos:]
 
     def _check_dedupe(self, path, text):
         for m in re.finditer(r"^(?!\s*(?://|\*))[^\n]*?\bdedupe\s*:\s*(true|false)\b", text, re.M):
-            if "//" in m.group(0)[:m.group(0).rfind("dedupe")]:
+            if "//" in m.group(0)[: m.group(0).rfind("dedupe")]:
                 continue
-            self.add("VUE111", "medium", 2, path, self.line_of(text, m.start()),
-                     f"dedupe: {m.group(1)} was removed in Nuxt 4. Use 'cancel' instead of true, 'defer' instead of false")
+            self.add(
+                "VUE111",
+                "medium",
+                2,
+                path,
+                self.line_of(text, m.start()),
+                f"dedupe: {m.group(1)} was removed in Nuxt 4. Use 'cancel' instead of true, 'defer' instead of false",
+            )
 
     # ---------- source files ----------
     def iter_files(self):
@@ -184,8 +249,11 @@ class Checker:
         for dirpath, dirnames, filenames in os.walk(self.root):
             dirnames[:] = [d for d in dirnames if d not in self.excludes]
             for fn in sorted(filenames):
-                if os.path.splitext(fn)[1] in SOURCE_EXT and not fn.startswith(("nuxt.config", "eslint.config", "vitest.config", "vite.config")) \
-                        and not fn.endswith(".d.ts"):
+                if (
+                    os.path.splitext(fn)[1] in SOURCE_EXT
+                    and not fn.startswith(("nuxt.config", "eslint.config", "vitest.config", "vite.config"))
+                    and not fn.endswith(".d.ts")
+                ):
                     count += 1
                     if count > self.max_files:
                         return
@@ -194,8 +262,9 @@ class Checker:
     def check_sources(self):
         for path in self.iter_files():
             try:
-                text = open(path, encoding="utf-8").read()
-            except (OSError, UnicodeDecodeError):
+                with open(path, encoding="utf-8") as f:
+                    text = f.read()
+            except OSError, UnicodeDecodeError:
                 continue
             self.files_scanned += 1
             rel = os.path.relpath(path, self.root).replace(os.sep, "/")
@@ -212,20 +281,42 @@ class Checker:
             offset = self.line_of(text, m.start(2)) - 1
             setup = "setup" in attrs or "vapor" in attrs
             self.check_script(path, rel, body, offset, setup=setup, sfc=True)
-            if not setup and re.search(r"export\s+default\s+(defineComponent\s*\()?\s*\{", body) \
-                    and re.search(r"^\s+(data\s*\(|methods\s*:|computed\s*:|mixins\s*:|watch\s*:)", body, re.M):
-                self.add("VUE114", "high" if vapor else "low", 4 if vapor else 15, path, offset + 1,
-                         "Options API. Use <script setup lang=\"ts\"> for new code (only propose migration for existing code)"
-                         + (". Options API is not supported in Vapor Mode" if vapor else ""))
+            if (
+                not setup
+                and re.search(r"export\s+default\s+(defineComponent\s*\()?\s*\{", body)
+                and re.search(r"^\s+(data\s*\(|methods\s*:|computed\s*:|mixins\s*:|watch\s*:)", body, re.M)
+            ):
+                self.add(
+                    "VUE114",
+                    "high" if vapor else "low",
+                    4 if vapor else 15,
+                    path,
+                    offset + 1,
+                    'Options API. Use <script setup lang="ts"> for new code (only propose migration for existing code)'
+                    + (". Options API is not supported in Vapor Mode" if vapor else ""),
+                )
         tm = re.search(r"<template\b[^>]*>(.*)</template>", text, re.S)
         if tm:
             self.check_template(path, text, tm.start(1), tm.group(1), vapor)
             if self.is_nuxt and any(re.search(r"\buse(Lazy)?(Fetch|AsyncData)\b", s.group(2)) for s in scripts):
                 for m in re.finditer(r"[!=]==\s*null\b", tm.group(1)):
-                    self.add("VUE110", "high", 43, path, self.line_of(text, tm.start(1) + m.start()),
-                             "Template === null check: in Nuxt 4, useFetch data / error default to undefined. Check status or !data")
+                    self.add(
+                        "VUE110",
+                        "high",
+                        43,
+                        path,
+                        self.line_of(text, tm.start(1) + m.start()),
+                        "Template === null check: in Nuxt 4, useFetch data / error default to undefined. Check status or !data",
+                    )
         if vapor:
-            self.add("VUE007", "low", 4, path, 1, "Vapor Mode is a Vue 3.6 RC feature. Adoption requires a decision; pin versions and limit scope")
+            self.add(
+                "VUE007",
+                "low",
+                4,
+                path,
+                1,
+                "Vapor Mode is a Vue 3.6 RC feature. Adoption requires a decision; pin versions and limit scope",
+            )
 
     TAG_RE = re.compile(r"<([A-Za-z][\w.-]*)((?:\s+[^\s>=/]+(?:\s*=\s*(?:\"[^\"]*\"|'[^']*'|[^\s>]+))?)*)\s*/?>", re.S)
 
@@ -234,12 +325,24 @@ class Checker:
             tag, attrs = m.group(1), m.group(2)
             line = self.line_of(text, base + m.start())
             if re.search(r"(^|\s)v-html\s*=", attrs):
-                self.add("VUE101", "high", 59, path, line,
-                         "v-html: XSS (Critical) if content is user-derived. Sanitize or avoid v-html")
+                self.add(
+                    "VUE101",
+                    "high",
+                    59,
+                    path,
+                    line,
+                    "v-html: XSS (Critical) if content is user-derived. Sanitize or avoid v-html",
+                )
             has_for = re.search(r"(^|\s)v-for\s*=", attrs)
             if has_for and re.search(r"(^|\s)v-if\s*=", attrs):
-                self.add("VUE102", "medium", 23, path, line,
-                         "v-if and v-for on the same element. Filter via computed or place v-if inside <template v-for>")
+                self.add(
+                    "VUE102",
+                    "medium",
+                    23,
+                    path,
+                    line,
+                    "v-if and v-for on the same element. Filter via computed or place v-if inside <template v-for>",
+                )
             if has_for and tag != "template" and not re.search(r"(^|\s)(:key|v-bind:key)\s*=", attrs):
                 self.add("VUE103", "medium", 23, path, line, "v-for without :key. Bind a stable ID to :key")
             if vapor and re.search(r"(^|\s)v-memo\s*=", attrs):
@@ -257,28 +360,61 @@ class Checker:
 
         # VUE104 Module-scoped state (Nuxt)
         if self.is_nuxt and not in_server and (in_state_dir or (sfc and not setup)):
-            for m in re.finditer(r"^(?:export\s+)?(?:const|let|var)\s+(\w+)\s*(?::[^=\n]+)?=\s*(ref|reactive|shallowRef|shallowReactive)\s*[<(]", body, re.M):
-                self.add("VUE104", "critical", 31, path, ln(m.start()),
-                         f"Module-scoped {m.group(2)} ({m.group(1)}): shared across all SSR requests and leaks between users. Use useState(key) or Pinia")
+            for m in re.finditer(
+                r"^(?:export\s+)?(?:const|let|var)\s+(\w+)\s*(?::[^=\n]+)?=\s*(ref|reactive|shallowRef|shallowReactive)\s*[<(]",
+                body,
+                re.M,
+            ):
+                self.add(
+                    "VUE104",
+                    "critical",
+                    31,
+                    path,
+                    ln(m.start()),
+                    f"Module-scoped {m.group(2)} ({m.group(1)}): shared across all SSR requests and leaks between users. Use useState(key) or Pinia",
+                )
 
         # VUE105 Top-level await $fetch in setup (Nuxt)
         if self.is_nuxt and sfc and setup:
             for m in self.TOP_FETCH.finditer(body):
-                self.add("VUE105", "high", 41, path, ln(m.start()),
-                         "Top-level await $fetch in setup: fetches twice (SSR + hydration) and is not serialized in payload. Use useFetch / useAsyncData for initial data")
+                self.add(
+                    "VUE105",
+                    "high",
+                    41,
+                    path,
+                    ln(m.start()),
+                    "Top-level await $fetch in setup: fetches twice (SSR + hydration) and is not serialized in payload. Use useFetch / useAsyncData for initial data",
+                )
 
         # VUE106 Unreturned navigateTo / abortNavigation (middleware)
         if is_middleware or "defineNuxtRouteMiddleware" in body:
             for m in re.finditer(r"^([^\n]*?)\b(navigateTo|abortNavigation)\s*\(", body, re.M):
                 before = m.group(1)
-                if not re.search(r"\breturn\b|=>\s*$|\?\s*$|:\s*$|\(\s*$", before) and not before.strip().startswith(("//", "*")):
-                    self.add("VUE106", "high", 40, path, ln(m.start()),
-                             f"{m.group(2)}() in middleware is not returned. Without return, navigation will not stop")
+                if not re.search(r"\breturn\b|=>\s*$|\?\s*$|:\s*$|\(\s*$", before) and not before.strip().startswith(
+                    ("//", "*")
+                ):
+                    self.add(
+                        "VUE106",
+                        "high",
+                        40,
+                        path,
+                        ln(m.start()),
+                        f"{m.group(2)}() in middleware is not returned. Without return, navigation will not stop",
+                    )
 
         # VUE107 next() in navigation guards
-        for m in re.finditer(r"\b(beforeEach|beforeResolve|beforeEnter|beforeRouteEnter|beforeRouteUpdate|beforeRouteLeave)\s*[(:]\s*(?:async\s*)?(?:function\s*)?\(?\s*\w+\s*,\s*\w+\s*,\s*next\b", body):
-            self.add("VUE107", "medium", 37, path, ln(m.start()),
-                     "next() in navigation guards is deprecated since Vue Router 5.0.3. Return a value instead (false / route location / undefined)")
+        for m in re.finditer(
+            r"\b(beforeEach|beforeResolve|beforeEnter|beforeRouteEnter|beforeRouteUpdate|beforeRouteLeave)\s*[(:]\s*(?:async\s*)?(?:function\s*)?\(?\s*\w+\s*,\s*\w+\s*,\s*next\b",
+            body,
+        ):
+            self.add(
+                "VUE107",
+                "medium",
+                37,
+                path,
+                ln(m.start()),
+                "next() in navigation guards is deprecated since Vue Router 5.0.3. Return a value instead (false / route location / undefined)",
+            )
 
         # VUE108 Passing destructured prop directly to watch
         dm = re.search(r"const\s*\{([^}]*)\}\s*=\s*defineProps\b", body, re.S)
@@ -287,37 +423,79 @@ class Checker:
             names = [n for n in names if re.fullmatch(r"[A-Za-z_$][\w$]*", n or "")]
             for n in names:
                 for m in re.finditer(rf"\bwatch\s*\(\s*{re.escape(n)}\s*,", body):
-                    self.add("VUE108", "medium", 16, path, ln(m.start()),
-                             f"watch({n}, ...) passes the value, not a reactive source. Use watch(() => {n}, ...)")
+                    self.add(
+                        "VUE108",
+                        "medium",
+                        16,
+                        path,
+                        ln(m.start()),
+                        f"watch({n}, ...) passes the value, not a reactive source. Use watch(() => {n}, ...)",
+                    )
 
         # VUE109 Direct store destructuring
         for m in re.finditer(r"const\s*\{[^}]*\}\s*=\s*(use\w+Store)\s*\(\s*\)", body):
-            self.add("VUE109", "medium", 35, path, ln(m.start()),
-                     f"Directly destructuring {m.group(1)}() breaks reactivity. Use storeToRefs for state and getters (actions can be destructured directly)")
+            self.add(
+                "VUE109",
+                "medium",
+                35,
+                path,
+                ln(m.start()),
+                f"Directly destructuring {m.group(1)}() breaks reactivity. Use storeToRefs for state and getters (actions can be destructured directly)",
+            )
         # VUE117 reactive destructuring
         for m in re.finditer(r"(?:const|let)\s*\{[^}]*\}\s*=\s*reactive\s*[<(]", body):
-            self.add("VUE117", "medium", 8, path, ln(m.start()),
-                     "Destructuring reactive() breaks reactivity. Use ref or toRefs")
+            self.add(
+                "VUE117",
+                "medium",
+                8,
+                path,
+                ln(m.start()),
+                "Destructuring reactive() breaks reactivity. Use ref or toRefs",
+            )
 
         # VUE110 Nuxt 3 style checks
         if self.is_nuxt and re.search(r"\buse(Lazy)?(Fetch|AsyncData)\b", body):
             for m in re.finditer(r"\.value\s*[!=]==\s*null\b", body):
-                self.add("VUE110", "high", 43, path, ln(m.start()),
-                         "In Nuxt 4, data / error default to undefined. === null never matches (e.g., 404 checks fail). Check status or !data.value")
+                self.add(
+                    "VUE110",
+                    "high",
+                    43,
+                    path,
+                    ln(m.start()),
+                    "In Nuxt 4, data / error default to undefined. === null never matches (e.g., 404 checks fail). Check status or !data.value",
+                )
             for m in re.finditer(r"\{[^}]*\bpending\b[^}]*\}\s*=\s*(?:await\s+)?use(Lazy)?(Fetch|AsyncData)\b", body):
-                self.add("VUE110", "low", 43, path, ln(m.start()),
-                         "In Nuxt 4, pending is true only when status === 'pending'. Branch on status instead")
+                self.add(
+                    "VUE110",
+                    "low",
+                    43,
+                    path,
+                    ln(m.start()),
+                    "In Nuxt 4, pending is true only when status === 'pending'. Branch on status instead",
+                )
         if self.is_nuxt:
             for m in re.finditer(r"^(?!\s*(?://|\*))[^\n]*?\bdedupe\s*:\s*(true|false)\b", body, re.M):
-                if "//" in m.group(0)[:m.group(0).rfind("dedupe")]:
+                if "//" in m.group(0)[: m.group(0).rfind("dedupe")]:
                     continue
-                self.add("VUE111", "medium", 2, path, ln(m.start()),
-                         f"dedupe: {m.group(1)} was removed in Nuxt 4. Use 'cancel' instead of true, 'defer' instead of false")
+                self.add(
+                    "VUE111",
+                    "medium",
+                    2,
+                    path,
+                    ln(m.start()),
+                    f"dedupe: {m.group(1)} was removed in Nuxt 4. Use 'cancel' instead of true, 'defer' instead of false",
+                )
 
         # VUE112 Legacy createError property names
         for m in re.finditer(r"createError\s*\(\s*\{[^}]*\b(statusCode|statusMessage)\b", body, re.S):
-            self.add("VUE112", "low", 61, path, ln(m.start()),
-                     f"createError property {m.group(1)} is legacy. Use status / statusText in Nuxt 4 (required with nuxt/server)")
+            self.add(
+                "VUE112",
+                "low",
+                61,
+                path,
+                ln(m.start()),
+                f"createError property {m.group(1)} is legacy. Use status / statusText in Nuxt 4 (required with nuxt/server)",
+            )
 
         # VUE114 mixins (including defineComponent in .ts)
         if not sfc:
@@ -326,25 +504,53 @@ class Checker:
 
         # VUE115 / VUE116 Top-level browser APIs / setInterval in setup
         if sfc and setup and self.is_nuxt:
-            for m in re.finditer(r"^(?!\s)(?!//)(?!if\s*\(\s*import\.meta\.client)[^\n]*\b(window\.|document\.|localStorage|sessionStorage|navigator\.)", body, re.M):
-                self.add("VUE115", "high", 49, path, ln(m.start()),
-                         f"Top-level {m.group(1).rstrip('.')} in setup: unavailable during SSR. Move inside onMounted or use useCookie, etc.")
+            for m in re.finditer(
+                r"^(?!\s)(?!//)(?!if\s*\(\s*import\.meta\.client)[^\n]*\b(window\.|document\.|localStorage|sessionStorage|navigator\.)",
+                body,
+                re.M,
+            ):
+                self.add(
+                    "VUE115",
+                    "high",
+                    49,
+                    path,
+                    ln(m.start()),
+                    f"Top-level {m.group(1).rstrip('.')} in setup: unavailable during SSR. Move inside onMounted or use useCookie, etc.",
+                )
         if sfc and setup:
             for m in re.finditer(r"^(?!\s)[^\n]*\bsetInterval\s*\(", body, re.M):
-                self.add("VUE116", "medium", 49, path, ln(m.start()),
-                         "Top-level setInterval in setup: never stops during SSR. Start in onMounted and clear in onUnmounted")
+                self.add(
+                    "VUE116",
+                    "medium",
+                    49,
+                    path,
+                    ln(m.start()),
+                    "Top-level setInterval in setup: never stops during SSR. Start in onMounted and clear in onUnmounted",
+                )
 
         # VUE119 Unvalidated readBody on server
         if in_server:
             for m in re.finditer(r"\breadBody\s*[(<]", body):
-                self.add("VUE119", "medium", 55, path, ln(m.start()),
-                         "readBody value may be unvalidated. Use readValidatedBody with a schema")
+                self.add(
+                    "VUE119",
+                    "medium",
+                    55,
+                    path,
+                    ln(m.start()),
+                    "readBody value may be unvalidated. Use readValidatedBody with a schema",
+                )
 
         # VUE122 process.env in app code (Nuxt)
         if self.is_nuxt and not in_server and not rel.startswith(("scripts/", "test/", "tests/")):
             for m in re.finditer(r"\bprocess\.env\.\w+", body):
-                self.add("VUE122", "medium", 57, path, ln(m.start()),
-                         f"{m.group(0)} in app code: inlined at build time or undefined on client. Use useRuntimeConfig()")
+                self.add(
+                    "VUE122",
+                    "medium",
+                    57,
+                    path,
+                    ln(m.start()),
+                    f"{m.group(0)} in app code: inlined at build time or undefined on client. Use useRuntimeConfig()",
+                )
 
     def run(self):
         self.check_package()
@@ -362,13 +568,18 @@ class Checker:
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0],
-                                 formatter_class=argparse.RawDescriptionHelpFormatter,
-                                 epilog=__doc__.split("\n", 2)[2])
+    doc = __doc__ or ""
+    ap = argparse.ArgumentParser(
+        description=doc.split("\n")[0],
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=doc.split("\n", 2)[2],
+    )
     ap.add_argument("target", help="Project directory (containing package.json / nuxt.config)")
     ap.add_argument("--format", choices=["text", "json"], default="text")
     ap.add_argument("--min-severity", choices=SEVERITIES, default="low")
-    ap.add_argument("--exclude", action="append", default=[], metavar="DIR", help="Directory name to exclude (repeatable)")
+    ap.add_argument(
+        "--exclude", action="append", default=[], metavar="DIR", help="Directory name to exclude (repeatable)"
+    )
     ap.add_argument("--max-files", type=int, default=5000)
     try:
         args = ap.parse_args(argv)
@@ -387,8 +598,18 @@ def main(argv=None):
     th = SEVERITIES.index(args.min_severity)
     shown = [f for f in findings if SEVERITIES.index(f.severity) >= th]
     if args.format == "json":
-        print(json.dumps({"target": root, "nuxt": checker.is_nuxt, "files_scanned": checker.files_scanned,
-                          "findings": [asdict(f) for f in shown]}, ensure_ascii=False, indent=2))
+        print(
+            json.dumps(
+                {
+                    "target": root,
+                    "nuxt": checker.is_nuxt,
+                    "files_scanned": checker.files_scanned,
+                    "findings": [asdict(f) for f in shown],
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
     else:
         kind = "Nuxt" if checker.is_nuxt else "Vue"
         print(f"check_vue: {root} ({kind}, {checker.files_scanned} files)")

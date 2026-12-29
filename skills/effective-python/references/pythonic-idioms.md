@@ -24,6 +24,7 @@ Based on Chapters 1–4 of *Effective Python, 3rd Edition* (Pythonic Thinking, S
 # Don't
 port = int(cfg.get("port") or os.environ.get("PORT") or 0) or 8080
 
+
 # Do
 def resolve_port(cfg: Mapping[str, str]) -> int:
     raw = cfg.get("port") or os.environ.get("PORT")
@@ -37,8 +38,9 @@ name, rest = item[0], item[1:]
 
 # Do
 name, *rest = item
-for key, value in mapping.items(): ...
-first, second = pair            # Raises ValueError immediately on wrong length
+for key, value in mapping.items():
+    ...
+first, second = pair  # Raises ValueError immediately on wrong length
 ```
 - Write single-element tuples with parentheses `(x,)` (a bare trailing comma is easy to miss).
 - Avoid combining start/end and stride in one slice (`[::2]`); split into two steps (Book Item 15).
@@ -79,11 +81,15 @@ match event:
 
 ## Item 13: Use `enumerate`, `zip(strict=True)`, and `itertools` (Book Items 17, 18, 23, 24)
 ```python
-for i, row in enumerate(rows, start=1): ...
-for name, score in zip(names, scores, strict=True): ...   # Raises ValueError on length mismatch (3.10+)
-any(is_bad(x) for x in xs)                                # Short-circuits without allocating a list
-for batch in itertools.batched(items, 100): ...           # 3.12+; use islice on earlier versions
-for a, b in itertools.pairwise(points): ...               # 3.10+
+for i, row in enumerate(rows, start=1):
+    ...
+for name, score in zip(names, scores, strict=True):
+    ...  # Raises ValueError on length mismatch (3.10+)
+any(is_bad(x) for x in xs)  # Short-circuits without allocating a list
+for batch in itertools.batched(items, 100):
+    ...  # 3.12+; use islice on earlier versions
+for a, b in itertools.pairwise(points):
+    ...  # 3.10+
 ```
 - Do not write `for i in range(len(xs))` unless you specifically need the index.
 - Avoid `for`/`while` `else` clauses—they are frequently misread (Book Item 19). Do not reference loop variables after the loop ends (Book Item 20; undefined if the loop executes zero times).
@@ -102,7 +108,7 @@ d = {k: v for k, v in d.items() if v is not None}
 
 ## Item 15: Handle Missing Keys with `get`, `defaultdict`, and `Counter` (Book Items 25–28)
 ```python
-count = counts.get(word, 0) + 1                 # Single lookup
+count = counts.get(word, 0) + 1  # Single lookup
 groups: defaultdict[str, list[Item]] = defaultdict(list)
 groups[item.kind].append(item)
 top = Counter(words).most_common(10)

@@ -41,7 +41,7 @@ Source: Robert C. Martin, *"The Clean Architecture"* (blog post, 2012-08-13), an
 - No—*"the circles are schematic."* Add or collapse circles as needed. The Dependency Rule always applies, and abstraction increases as you move inward.
 
 ## Crossing Boundaries (Flow of Control vs. Source Dependencies)
-```
+```text
  Flow of control:     Controller ──▶ Interactor ──▶ Presenter
  Source dependencies: Controller ──▶ «InputPort» ◀── Interactor ──▶ «OutputPort» ◀── Presenter
                                                   (Use Case layer owns both ports)

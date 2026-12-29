@@ -1,0 +1,12 @@
+# Local dependencies & virtual environments
+node_modules/
+.venv/
+
+# Python caches
+__pycache__/
+*.py[cod]
+.ruff_cache/
+
+# Local working notes (untracked)
+issues/
+research/

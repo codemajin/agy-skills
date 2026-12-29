@@ -51,8 +51,8 @@ Only pass **trusted values or values processed by a proven sanitizer** to the fo
 | Svelte | `{@html ...}` |
 | Lit | `unsafeHTML`, `unsafeSVG` |
 | jQuery | `$(userHtml)`, `.html()`, `.append(string)`, `.attr("href", userUrl)` |
-| Django | `|safe`, `mark_safe()`, `{% autoescape off %}`, misuse of `format_html` |
-| Jinja2 / Flask | `|safe`, `Markup()`, `autoescape=False` (**Jinja2 outside Flask has auto-escaping OFF by default** — always pass `select_autoescape()`) |
+| Django | `\|safe`, `mark_safe()`, `{% autoescape off %}`, misuse of `format_html` |
+| Jinja2 / Flask | `\|safe`, `Markup()`, `autoescape=False` (**Jinja2 outside Flask has auto-escaping OFF by default** — always pass `select_autoescape()`) |
 | Rails | `raw`, `.html_safe`, `<%== %>`, `render inline:` |
 | Laravel Blade | `{!! !!}` |
 | ASP.NET | `Html.Raw`, `@Html.Raw`, `MvcHtmlString.Create` |
@@ -78,7 +78,7 @@ Only pass **trusted values or values processed by a proven sanitizer** to the fo
 ### 1.5 Defense-in-Depth
 
 - **CSP**: Use nonce- or hash-based policies:
-  ```
+  ```http
   Content-Security-Policy: script-src 'nonce-{per-request-random}' 'strict-dynamic'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'
   ```
   Avoid `'unsafe-inline'` and `'unsafe-eval'`. Domain-allowlist CSPs are easily bypassed via JSONP or CDNs.
@@ -105,7 +105,7 @@ Only pass **trusted values or values processed by a proven sanitizer** to the fo
 
 ## 3. Security Headers
 
-```
+```http
 Content-Security-Policy: (see above)
 Strict-Transport-Security: max-age=63072000; includeSubDomains
 X-Content-Type-Options: nosniff
@@ -147,6 +147,8 @@ Cross-Origin-Resource-Policy: same-origin   (when resources should not be read c
 return redirect(request.args.get("next", "/"))
 # GOOD: allow relative paths only
 from urllib.parse import urlsplit
+
+
 def safe_next(url: str | None) -> str:
     if not url:
         return "/"

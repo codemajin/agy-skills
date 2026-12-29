@@ -26,7 +26,7 @@ Group failures sharing a signature into a single entry, recording total occurren
 ## Shrinking (`ddmin`)
 Minimize a failing action sequence `C` while preserving the failure (Zeller & Hildebrandt, 2002):
 
-```
+```text
 ddmin(C, n=2):
   Partition C into n subsets Δ1..Δn
   If some Δi alone fails       -> ddmin(Δi, 2)

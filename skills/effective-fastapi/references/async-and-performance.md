@@ -27,13 +27,15 @@ async def ping():
     time.sleep(1)
     requests.post(URL, json=data)
 
+
 # Do
 @app.get("/ping")
-def ping():                        # Sync libraries -> def
+def ping():  # Sync libraries -> def
     time.sleep(1)
 
+
 @app.get("/ping2")
-async def ping2(http: HttpDep):    # Async libraries -> async def
+async def ping2(http: HttpDep):  # Async libraries -> async def
     await asyncio.sleep(1)
     await http.post(URL, json=data)
 ```
@@ -48,6 +50,7 @@ Sources: bundled official skill, https://github.com/Kludex/fastapi-tips#2-be-car
 When an async endpoint must make one synchronous SDK call:
 ```python
 from fastapi.concurrency import run_in_threadpool
+
 
 @app.post("/upload")
 async def upload(file: UploadFile, s3: S3Dep):
@@ -112,17 +115,21 @@ Sources: https://fastapi.tiangolo.com/tutorial/middleware/, https://fastapi.tian
 from collections.abc import AsyncIterable
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 
-@app.get("/items/stream")                                  # JSON Lines (0.134+)
+
+@app.get("/items/stream")  # JSON Lines (0.134+)
 async def stream_items() -> AsyncIterable[Item]:
     async for item in fetch_items():
         yield item
 
-@app.get("/events", response_class=EventSourceResponse)    # SSE (0.135+)
+
+@app.get("/events", response_class=EventSourceResponse)  # SSE (0.135+)
 async def events() -> AsyncIterable[ServerSentEvent]:
     yield ServerSentEvent(data={"status": "started"}, event="status", id="1")
 
-class PNGStream(StreamingResponse):                        # Bytes
+
+class PNGStream(StreamingResponse):  # Bytes
     media_type = "image/png"
+
 
 @app.get("/image", response_class=PNGStream)
 def image():

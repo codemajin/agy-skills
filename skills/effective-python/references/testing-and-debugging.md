@@ -3,7 +3,7 @@
 Based on Chapter 13 (Testing and Debugging) of *Effective Python, 3rd Edition* and pytest's official "Good Integration Practices".
 
 ## Item 69: Use `pytest` and `src/` Layout (Book Items 108, 110)
-```
+```text
 pyproject.toml
 src/mypkg/__init__.py
 src/mypkg/core.py

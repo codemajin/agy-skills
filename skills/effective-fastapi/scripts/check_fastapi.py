@@ -25,61 +25,180 @@ import ast
 import json
 import re
 import sys
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
 SEVERITY_ORDER = {"low": 0, "medium": 1, "high": 2}
 SKIP_DIRS = {
-    ".venv", "venv", "env", "node_modules", "__pycache__", "site-packages", ".git", ".tox",
-    ".mypy_cache", ".ruff_cache", ".pytest_cache", "build", "dist",
+    ".venv",
+    "venv",
+    "env",
+    "node_modules",
+    "__pycache__",
+    "site-packages",
+    ".git",
+    ".tox",
+    ".mypy_cache",
+    ".ruff_cache",
+    ".pytest_cache",
+    "build",
+    "dist",
 }
 
 # (rule ID, severity, item number, description)
 RULES: dict[str, tuple[str, int, str]] = {
-    "FA001": ("high", 26, "Blocking call inside async def stalls the entire event loop. Use def, an awaitable equivalent, or run_in_threadpool/asyncify"),
+    "FA001": (
+        "high",
+        26,
+        "Blocking call inside async def stalls the entire event loop. Use def, an awaitable equivalent, or run_in_threadpool/asyncify",
+    ),
     "FA002": ("high", 26, "Unawaited DB-like call inside async def (likely a sync Session). Use def for sync ORMs"),
-    "FA003": ("medium", 3, "on_event is deprecated. Migrate to lifespan (on_event is ignored when lifespan is provided)"),
-    "FA004": ("low", 30, "ORJSONResponse/UJSONResponse deprecated in 0.131. Declare a return type or response_model for fast Pydantic Rust serialization"),
+    "FA003": (
+        "medium",
+        3,
+        "on_event is deprecated. Migrate to lifespan (on_event is ignored when lifespan is provided)",
+    ),
+    "FA004": (
+        "low",
+        30,
+        "ORJSONResponse/UJSONResponse deprecated in 0.131. Declare a return type or response_model for fast Pydantic Rust serialization",
+    ),
     "FA005": ("low", 50, "FastAPI(root_path=...) deprecated in 0.146. Pass `fastapi run --root-path ...` instead"),
     "FA006": ("high", 3, "pydantic.v1 was removed in FastAPI 0.128. Migrate to Pydantic v2 APIs"),
     "FA007": ("low", 10, "Ellipsis (...) for required fields/params is unnecessary. Omit the default value instead"),
     "FA008": ("low", 9, "Depends/Security used as a default value. Use an Annotated[T, Depends(...)] type alias"),
     "FA009": ("low", 15, "Prefer type annotations such as Annotated[list[T], Field(...)] over RootModel"),
     "FA010": ("high", 36, "Do not use python-jose. Use PyJWT (jwt.decode(..., algorithms=[...]))"),
-    "FA011": ("medium", 36, "Do not use passlib for new hashes. Use pwdlib (Argon2); keep passlib only for verifying legacy hashes if needed"),
-    "FA012": ("high", 38, "CORS combines allow_credentials=True with '*'. Explicitly enumerate origins, methods, and headers"),
-    "FA013": ("high", 22, "yield dependency except block does not re-raise. Swallowing exceptions hides errors from server logs; use `raise` or raise HTTPException"),
-    "FA014": ("medium", 40, "strict_content_type=False disables CSRF-like protection. Only disable when legacy clients cannot send Content-Type"),
-    "FA015": ("medium", 35, "create_all called during startup/lifespan. Manage production schema changes with migrations (e.g., Alembic)"),
+    "FA011": (
+        "medium",
+        36,
+        "Do not use passlib for new hashes. Use pwdlib (Argon2); keep passlib only for verifying legacy hashes if needed",
+    ),
+    "FA012": (
+        "high",
+        38,
+        "CORS combines allow_credentials=True with '*'. Explicitly enumerate origins, methods, and headers",
+    ),
+    "FA013": (
+        "high",
+        22,
+        "yield dependency except block does not re-raise. Swallowing exceptions hides errors from server logs; use `raise` or raise HTTPException",
+    ),
+    "FA014": (
+        "medium",
+        40,
+        "strict_content_type=False disables CSRF-like protection. Only disable when legacy clients cannot send Content-Type",
+    ),
+    "FA015": (
+        "medium",
+        35,
+        "create_all called during startup/lifespan. Manage production schema changes with migrations (e.g., Alembic)",
+    ),
     "FA016": ("low", 16, "Single function handles multiple HTTP methods. Split into one function per HTTP method"),
     "FA017": ("low", 24, "Class passed directly via Depends(). Prefer a function dependency returning an instance"),
-    "FA018": ("low", 42, "Exception handler registered for fastapi.HTTPException. Register on starlette.exceptions.HTTPException to catch Starlette errors too"),
-    "FA019": ("high", 36, "Hardcoded secret-like string literal. Load secrets from environment variables via pydantic-settings"),
+    "FA018": (
+        "low",
+        42,
+        "Exception handler registered for fastapi.HTTPException. Register on starlette.exceptions.HTTPException to catch Starlette errors too",
+    ),
+    "FA019": (
+        "high",
+        36,
+        "Hardcoded secret-like string literal. Load secrets from environment variables via pydantic-settings",
+    ),
     "FA020": ("high", 36, "jwt.decode called without algorithms=. Explicitly specify allowed algorithms"),
-    "FA021": ("low", 11, "response_model_include/exclude still exposes all fields in OpenAPI. Define a separate public model"),
-    "FA022": ("medium", 3, "Unknown keyword argument (**extra) passed to Query/Path/Body/etc. Raises TypeError in 0.155+; use json_schema_extra={...}"),
+    "FA021": (
+        "low",
+        11,
+        "response_model_include/exclude still exposes all fields in OpenAPI. Define a separate public model",
+    ),
+    "FA022": (
+        "medium",
+        3,
+        "Unknown keyword argument (**extra) passed to Query/Path/Body/etc. Raises TypeError in 0.155+; use json_schema_extra={...}",
+    ),
     "FA023": ("low", 3, "regex= is deprecated (FastAPIDeprecationWarning). Use pattern= instead"),
 }
 
 # Client construction (httpx.Client(), requests.Session()) does not perform I/O and is excluded.
 # Method calls on constructed client instances lack static type info here (supplement with Ruff ASYNC210 and review).
 BLOCKING_CALLS = {
-    "time.sleep", "requests.get", "requests.post", "requests.put", "requests.patch", "requests.delete",
-    "requests.head", "requests.request", "urllib.request.urlopen", "urlopen",
-    "httpx.get", "httpx.post", "httpx.put", "httpx.patch", "httpx.delete", "httpx.request",
-    "subprocess.run", "subprocess.call", "subprocess.check_output", "subprocess.check_call",
-    "os.system", "smtplib.SMTP", "psycopg2.connect", "sqlite3.connect", "pymysql.connect",
+    "time.sleep",
+    "requests.get",
+    "requests.post",
+    "requests.put",
+    "requests.patch",
+    "requests.delete",
+    "requests.head",
+    "requests.request",
+    "urllib.request.urlopen",
+    "urlopen",
+    "httpx.get",
+    "httpx.post",
+    "httpx.put",
+    "httpx.patch",
+    "httpx.delete",
+    "httpx.request",
+    "subprocess.run",
+    "subprocess.call",
+    "subprocess.check_output",
+    "subprocess.check_call",
+    "os.system",
+    "smtplib.SMTP",
+    "psycopg2.connect",
+    "sqlite3.connect",
+    "pymysql.connect",
 }
 DB_METHODS = {"exec", "execute", "query", "commit", "refresh", "flush", "scalars", "scalar", "rollback"}
 PARAM_FUNCS = {"Query", "Path", "Body", "Header", "Cookie", "Form", "File", "Field"}
 PARAM_KWARGS = {
-    "default", "default_factory", "alias", "alias_priority", "validation_alias", "serialization_alias",
-    "title", "description", "gt", "ge", "lt", "le", "min_length", "max_length", "pattern", "regex",
-    "discriminator", "strict", "multiple_of", "allow_inf_nan", "max_digits", "decimal_places", "examples",
-    "example", "openapi_examples", "deprecated", "include_in_schema", "json_schema_extra", "embed",
-    "media_type", "convert_underscores", "kind", "validate_default", "union_mode", "fail_fast",
-    "coerce_numbers_to_str", "frozen", "exclude", "repr", "init", "init_var", "kw_only", "field_title_generator",
-    "exclude_if", "metadata", "ser_json_timedelta",
+    "default",
+    "default_factory",
+    "alias",
+    "alias_priority",
+    "validation_alias",
+    "serialization_alias",
+    "title",
+    "description",
+    "gt",
+    "ge",
+    "lt",
+    "le",
+    "min_length",
+    "max_length",
+    "pattern",
+    "regex",
+    "discriminator",
+    "strict",
+    "multiple_of",
+    "allow_inf_nan",
+    "max_digits",
+    "decimal_places",
+    "examples",
+    "example",
+    "openapi_examples",
+    "deprecated",
+    "include_in_schema",
+    "json_schema_extra",
+    "embed",
+    "media_type",
+    "convert_underscores",
+    "kind",
+    "validate_default",
+    "union_mode",
+    "fail_fast",
+    "coerce_numbers_to_str",
+    "frozen",
+    "exclude",
+    "repr",
+    "init",
+    "init_var",
+    "kw_only",
+    "field_title_generator",
+    "exclude_if",
+    "metadata",
+    "ser_json_timedelta",
 }
 SECRET_NAME = re.compile(r"(SECRET|PASSWORD|PASSWD|API_KEY|PRIVATE_KEY|TOKEN)", re.I)
 IGNORE_MARK = re.compile(r"fastapi-check:\s*ignore\[([A-Z0-9, ]+)\]")
@@ -243,8 +362,8 @@ class Checker(ast.NodeVisitor):
     def _check_defaults(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
         defaults = list(node.args.defaults) + [d for d in node.args.kw_defaults if d is not None]
         positional = node.args.posonlyargs + node.args.args
-        pairs = list(zip(positional[len(positional) - len(node.args.defaults):], node.args.defaults))
-        pairs += [(a, d) for a, d in zip(node.args.kwonlyargs, node.args.kw_defaults) if d is not None]
+        pairs = list(zip(positional[len(positional) - len(node.args.defaults) :], node.args.defaults, strict=True))
+        pairs += [(a, d) for a, d in zip(node.args.kwonlyargs, node.args.kw_defaults, strict=True) if d is not None]
         for arg, d in pairs:
             if isinstance(d, ast.Call) and arg.annotation is not None:
                 self.depends_target[d] = arg.annotation
@@ -301,11 +420,7 @@ class Checker(ast.NodeVisitor):
     # ---- Calls ----
     def visit_Subscript(self, node: ast.Subscript) -> None:
         # Record Cls from Annotated[Cls, Depends()]
-        if (
-            dotted(node.value).split(".")[-1] == "Annotated"
-            and isinstance(node.slice, ast.Tuple)
-            and node.slice.elts
-        ):
+        if dotted(node.value).split(".")[-1] == "Annotated" and isinstance(node.slice, ast.Tuple) and node.slice.elts:
             for e in node.slice.elts[1:]:
                 if isinstance(e, ast.Call):
                     self.depends_target[e] = node.slice.elts[0]
@@ -323,8 +438,7 @@ class Checker(ast.NodeVisitor):
                 isinstance(node.func, ast.Attribute)
                 and node.func.attr in DB_METHODS
                 and not isinstance(self.parents.get(node), ast.Await)
-                and dotted(node.func.value).split(".")[-1].lower()
-                in {"session", "db", "s", "conn", "connection"}
+                and dotted(node.func.value).split(".")[-1].lower() in {"session", "db", "s", "conn", "connection"}
             ):
                 self.add(node, "FA002", name)
 
@@ -337,8 +451,10 @@ class Checker(ast.NodeVisitor):
 
         if last == "add_middleware" and node.args and dotted(node.args[0]).endswith("CORSMiddleware"):
             cred = kwargs.get("allow_credentials")
-            if isinstance(cred, ast.Constant) and cred.value is True and any(
-                is_star(kwargs.get(k)) for k in ("allow_origins", "allow_methods", "allow_headers")
+            if (
+                isinstance(cred, ast.Constant)
+                and cred.value is True
+                and any(is_star(kwargs.get(k)) for k in ("allow_origins", "allow_methods", "allow_headers"))
             ):
                 self.add(node, "FA012")
 
@@ -398,7 +514,7 @@ class Checker(ast.NodeVisitor):
             self._check_secret(node, [node.target], node.value)
         self.generic_visit(node)
 
-    def _check_secret(self, node: ast.AST, targets: list[ast.AST], value: ast.AST) -> None:
+    def _check_secret(self, node: ast.AST, targets: Sequence[ast.AST], value: ast.AST) -> None:
         if self.is_test:
             return
         if not (isinstance(value, ast.Constant) and isinstance(value.value, str) and len(value.value) >= 8):

@@ -38,11 +38,12 @@ Related: OWASP A04:2025 Cryptographic Failures / CWE-327, 328, 330, 338, 295, 79
 # AES-GCM (Python cryptography)
 import os
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-key = AESGCM.generate_key(bit_length=256)    # store key in KMS / secret manager
+
+key = AESGCM.generate_key(bit_length=256)  # store key in KMS / secret manager
 aes = AESGCM(key)
-nonce = os.urandom(12)                        # generate fresh nonce per encryption
+nonce = os.urandom(12)  # generate fresh nonce per encryption
 ct = aes.encrypt(nonce, plaintext, associated_data)
-stored = nonce + ct                           # nonce is not secret and can be stored with ciphertext
+stored = nonce + ct  # nonce is not secret and can be stored with ciphertext
 ```
 ```javascript
 // Node: use createCipheriv + GCM (never deprecated IV-less createCipher)
@@ -130,7 +131,7 @@ When verifying webhook signatures, compute the HMAC over the raw request body by
   # BAD
   SECRET_KEY = os.environ.get("SECRET_KEY", "dev-secret-key")
   # GOOD
-  SECRET_KEY = os.environ["SECRET_KEY"]      # raises KeyError on startup if unset
+  SECRET_KEY = os.environ["SECRET_KEY"]  # raises KeyError on startup if unset
   ```
 - For examples, put empty values (`API_KEY=`) or obvious placeholders (`<your-api-key>`) in `.env.example`, and add `.env` to `.gitignore`.
 - Frontend build-time variables (`NEXT_PUBLIC_*`, `VITE_*`, `REACT_APP_*`, `EXPO_PUBLIC_*`, `NUXT_PUBLIC_*`) are **public** — never store secrets in them. Call third-party APIs requiring secret keys from the server (BFF, API Route, Server Action).

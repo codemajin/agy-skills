@@ -1,0 +1,19 @@
+{
+  "name": "agy-skills-dev",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Markdown and English prose linting tools for agy-skills development",
+  "engines": {
+    "npm": ">=11.10.0"
+  },
+  "scripts": {
+    "lint:md": "markdownlint-cli2 \"skills/**/*.md\"",
+    "lint:text": "textlint \"skills/**/*.md\""
+  },
+  "devDependencies": {
+    "markdownlint-cli2": "^0.20.0",
+    "textlint": "^16.0.0",
+    "textlint-rule-common-misspellings": "^1.0.1",
+    "textlint-rule-write-good": "^2.0.0"
+  }
+}

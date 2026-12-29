@@ -31,6 +31,8 @@ Check not only "is the user logged in?" but also **"does this object belong to t
 @login_required
 def order_detail(request, order_id):
     order = Order.objects.get(id=order_id)
+
+
 # GOOD
 @login_required
 def order_detail(request, order_id):
@@ -56,12 +58,16 @@ if (!order) return res.status(404).end();   // 404 instead of 403 avoids leaking
 ### 1.3 Property-Level Authorization (Mass Assignment / BOPLA)
 ```python
 # BAD
-user = User(**request.json)              # allows overwriting role, is_admin, etc.
+user = User(**request.json)  # allows overwriting role, is_admin, etc.
 user.update(**request.json)
+
+
 # GOOD: allowlist updatable fields
 class ProfileUpdate(BaseModel):
     display_name: str = Field(max_length=50)
     bio: str = Field(max_length=500)
+
+
 data = ProfileUpdate.model_validate(request.json)
 ```
 - Rails: `params.require(:user).permit(:name, :bio)` (never `permit!`).
@@ -107,11 +113,13 @@ data = ProfileUpdate.model_validate(request.json)
 | PBKDF2-HMAC-SHA256 | 600,000 iterations | When FIPS 140 compliance is required |
 
 ```python
-from argon2 import PasswordHasher          # argon2-cffi
-ph = PasswordHasher()                      # defaults meet OWASP recommendations
+from argon2 import PasswordHasher  # argon2-cffi
+
+ph = PasswordHasher()  # defaults meet OWASP recommendations
 hash_ = ph.hash(password)
-ph.verify(hash_, password)                 # raises on mismatch
-if ph.check_needs_rehash(hash_): ...       # rehash when parameters are upgraded
+ph.verify(hash_, password)  # raises on mismatch
+if ph.check_needs_rehash(hash_):
+    ...  # rehash when parameters are upgraded
 ```
 - General-purpose hashes (MD5, SHA-1, SHA-256) are **never acceptable** for passwords, even salted (GPUs crack them rapidly).
 - Let the library generate and manage salts automatically.
@@ -136,11 +144,16 @@ if ph.check_needs_rehash(hash_): ...       # rehash when parameters are upgraded
 ```python
 # BAD
 jwt.decode(token, options={"verify_signature": False})
-jwt.decode(token, key)                         # fails in PyJWT 2+, but lingers in older code
+jwt.decode(token, key)  # fails in PyJWT 2+, but lingers in older code
 # GOOD
-claims = jwt.decode(token, public_key, algorithms=["RS256"],
-                    audience="https://api.example.com", issuer="https://auth.example.com",
-                    options={"require": ["exp", "iss", "aud", "sub"]})
+claims = jwt.decode(
+    token,
+    public_key,
+    algorithms=["RS256"],
+    audience="https://api.example.com",
+    issuer="https://auth.example.com",
+    options={"require": ["exp", "iss", "aud", "sub"]},
+)
 ```
 ```javascript
 // BAD: jwt.decode() does not verify signatures

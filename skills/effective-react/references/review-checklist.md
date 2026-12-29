@@ -79,7 +79,7 @@ Context-dependent severities: `dangerouslySetInnerHTML` is **Critical** if user-
 - [ ] Does CI run ESLint (including `react-hooks`) (Item 67)?
 
 ## Report Format (Example; line numbers illustrative)
-```
+```markdown
 ### [Critical] Unauthorized Deletion (Item 56)
 - Location: app/posts/actions.ts:12 deletePost
 - Issue: Deletes any postId without authentication or ownership check (reachable via direct POST)

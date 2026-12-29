@@ -88,9 +88,9 @@ If DDL has not been executed against a real database, state "Syntax unverified (
 1. **Assumptions**: DBMS and version, scope reviewed
 2. **Findings Table**:
 
-| # | Severity | Target (table.column / line) | Issue | Rationale | Remediation |
-|---|---|---|---|---|---|
-| 1 | High | `orders.total` | `FLOAT` money column | Binary floating-point rounding errors (*SQL Antipatterns*: Rounding Errors) | Change to `DECIMAL(19,4)` (see phased migration below) |
+   | # | Severity | Target (table.column / line) | Issue | Rationale | Remediation |
+   |---|---|---|---|---|---|
+   | 1 | High | `orders.total` | `FLOAT` money column | Binary floating-point rounding errors (*SQL Antipatterns*: Rounding Errors) | Change to `DECIMAL(19,4)` (see phased migration below) |
 
 3. **Revised DDL**: Depends on whether the schema is live in production:
    - Not live (in development / can rebuild) → Complete corrected DDL

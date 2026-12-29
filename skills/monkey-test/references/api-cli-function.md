@@ -77,12 +77,13 @@ When domain-specific properties are not obvious, start with universal properties
 from hypothesis import given, settings, strategies as st, HealthCheck
 from mymodule import parse
 
+
 @settings(max_examples=500, deadline=1000, suppress_health_check=[HealthCheck.too_slow])
 @given(st.text())
 def test_parse_never_crashes(s):
     try:
         parse(s)
-    except ValueError:      # allow documented validation exceptions
+    except ValueError:  # allow documented validation exceptions
         pass
 ```
 - Run: `pytest test_monkey_x.py --hypothesis-seed=42 -q` (in CI, use `@settings(derandomize=True)`).

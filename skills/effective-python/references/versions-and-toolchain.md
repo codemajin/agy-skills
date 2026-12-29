@@ -118,7 +118,7 @@ Before using any syntax or stdlib API, verify it works on the minimum version in
 | Version | Notable Additions |
 |---|---|
 | 3.9 | Built-in generics (`list[int]`), `str.removeprefix`, `zoneinfo` |
-| 3.10 | `X | Y` union syntax, `match` statement, `zip(strict=True)`, `itertools.pairwise`, dataclass `slots=`/`kw_only=` |
+| 3.10 | `X \| Y` union syntax, `match` statement, `zip(strict=True)`, `itertools.pairwise`, dataclass `slots=`/`kw_only=` |
 | 3.11 | `ExceptionGroup`/`except*`, `add_note`, `asyncio.TaskGroup`, `asyncio.timeout`, `tomllib`, `typing.Self`/`Never`/`assert_never`, `datetime.UTC` |
 | 3.12 | `type` statement & `def f[T]()` (PEP 695), `@typing.override`, relaxed f-strings (PEP 701), `itertools.batched`, eager task factory |
 | 3.13 | `TypeIs`, `ReadOnly`, `TypeVar` defaults, new REPL, experimental free-threaded build, `copy.replace` |

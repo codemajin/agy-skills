@@ -16,29 +16,32 @@ This chapter covers FastAPI-specific security patterns. Pair with `secure-coding
 
 ```python
 from datetime import UTC, datetime, timedelta
-import jwt                                       # PyJWT (uv add pyjwt)
+import jwt  # PyJWT (uv add pyjwt)
 from jwt.exceptions import InvalidTokenError
-from pwdlib import PasswordHash                  # uv add "pwdlib[argon2]"
+from pwdlib import PasswordHash  # uv add "pwdlib[argon2]"
 
-password_hash = PasswordHash.recommended()       # Argon2
+password_hash = PasswordHash.recommended()  # Argon2
 DUMMY_HASH = password_hash.hash("dummypassword")
+
 
 def authenticate(session: Session, email: str, password: str) -> User | None:
     user = session.exec(select(User).where(User.email == email)).first()
     if user is None:
-        password_hash.verify(password, DUMMY_HASH)   # Constant-time path to prevent user enumeration
+        password_hash.verify(password, DUMMY_HASH)  # Constant-time path to prevent user enumeration
         return None
     if not password_hash.verify(password, user.hashed_password):
         return None
     return user
 
+
 def create_access_token(sub: str, settings: Settings) -> str:
-    expire = datetime.now(UTC) + timedelta(minutes=settings.access_token_minutes)   # e.g., 30 min
+    expire = datetime.now(UTC) + timedelta(minutes=settings.access_token_minutes)  # e.g., 30 min
     return jwt.encode(
         {"sub": sub, "exp": expire},
         settings.jwt_secret.get_secret_value(),
         algorithm="HS256",
     )
+
 
 def decode_token(token: str, settings: Settings) -> dict:
     return jwt.decode(
@@ -58,12 +61,13 @@ from pwdlib import PasswordHash
 from pwdlib.hashers.argon2 import Argon2Hasher
 from pwdlib.hashers.bcrypt import BcryptHasher
 
-password_hash = PasswordHash((Argon2Hasher(), BcryptHasher()))   # First hashes new passwords; rest verify legacy
+password_hash = PasswordHash((Argon2Hasher(), BcryptHasher()))  # First hashes new passwords; rest verify legacy
 
 ok, new_hash = password_hash.verify_and_update(password, user.hashed_password)
-if ok and new_hash is not None:          # Legacy hash matched -> re-save as Argon2
+if ok and new_hash is not None:  # Legacy hash matched -> re-save as Argon2
     user.hashed_password = new_hash
-    session.add(user); session.commit()
+    session.add(user)
+    session.commit()
 ```
 (Verified `$2b$` -> `$argon2id$` upgrade on pwdlib 0.3.1.)
 - If `bcrypt` is not installed, `from pwdlib.hashers.bcrypt import BcryptHasher` raises `HasherNotAvailable` (not `ImportError`). In environments with legacy hashes, let startup fail loudly so the missing extra is caught immediately.
@@ -80,6 +84,7 @@ Source: https://fastapi.tiangolo.com/tutorial/security/oauth2-jwt/
 
 ```python
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="auth/token")
+
 
 def get_current_user(
     token: Annotated[str, Depends(oauth2_scheme)],
@@ -100,12 +105,15 @@ def get_current_user(
         raise credentials_error
     return user
 
+
 CurrentUser = Annotated[User, Depends(get_current_user)]
+
 
 def require_admin(user: CurrentUser) -> User:
     if not user.is_admin:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden")
     return user
+
 
 admin_router = APIRouter(prefix="/admin", dependencies=[Depends(require_admin)])
 ```
@@ -122,7 +130,7 @@ Sources: https://fastapi.tiangolo.com/tutorial/security/oauth2-jwt/, release not
 ```python
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=settings.cors_origins,          # ["https://app.example.com"]
+    allow_origins=settings.cors_origins,  # ["https://app.example.com"]
     allow_credentials=True,
     allow_methods=["GET", "POST", "PATCH", "DELETE"],
     allow_headers=["Authorization", "Content-Type"],
@@ -150,7 +158,8 @@ Sources: https://fastapi.tiangolo.com/advanced/behind-a-proxy/, https://fastapi.
 2. Application: Starlette 1.6+ `RequestBodyLimitMiddleware` (returns `413` on overflow). FastAPI 0.162's `FastAPI()` / `APIRouter` do not expose a `max_body_size` parameter, so attach the middleware directly:
 ```python
 from starlette.middleware.body_limit import RequestBodyLimitMiddleware
-app.add_middleware(RequestBodyLimitMiddleware, max_body_size=1024 * 1024)   # 1 MiB
+
+app.add_middleware(RequestBodyLimitMiddleware, max_body_size=1024 * 1024)  # 1 MiB
 ```
 - If the app has upload endpoints, either size the global limit appropriately or offload large uploads to a dedicated upload service (e.g., presigned URLs directly to object storage).
 - Forms default to `request.form(max_files=1000, max_fields=1000, max_part_size=1MiB)`. File parts spool to temporary storage and are not capped by `max_part_size`.
@@ -166,7 +175,9 @@ Sources: https://www.starlette.dev/requests/, Starlette release notes 1.3.1/1.6.
 Setting `openapi_url=None` disables `/docs`, `/redoc`, and `/openapi.json`, but all endpoints remain reachable. Real security comes from input/output schema separation, dependency-based auth/authz, password hashing, and scopes. For internal APIs where reducing surface exposure is still desirable, toggle it via an environment variable:
 ```python
 class Settings(BaseSettings):
-    openapi_url: str | None = "/openapi.json"     # Set OPENAPI_URL= empty in prod
+    openapi_url: str | None = "/openapi.json"  # Set OPENAPI_URL= empty in prod
+
+
 app = FastAPI(openapi_url=settings.openapi_url)
 ```
 Source: https://fastapi.tiangolo.com/how-to/conditional-openapi/

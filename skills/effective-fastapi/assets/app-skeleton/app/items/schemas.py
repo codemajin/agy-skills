@@ -20,7 +20,9 @@ class ItemUpdate(SQLModel):
     """Input schema for partial updates. All fields are optional (Item 17)."""
 
     name: str | None = Field(default=None, min_length=1, max_length=100)
-    description: str | None = Field(default=None, max_length=1000)  # Nullable; null clears the field
+    description: str | None = Field(
+        default=None, max_length=1000
+    )  # Nullable; null clears the field
     price: float | None = Field(default=None, gt=0)
 
     @field_validator("name", "price", mode="before")

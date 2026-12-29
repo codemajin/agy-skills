@@ -32,6 +32,7 @@ Usage:
 
 Exit codes: 0 = no findings >= min-severity / 1 = findings reported / 2 = CLI, I/O, or parse error
 """
+
 from __future__ import annotations
 
 import argparse
@@ -49,21 +50,58 @@ except ModuleNotFoundError:  # Python 3.10 and earlier
     tomllib = None  # type: ignore[assignment]
 
 SEVERITIES = ["low", "medium", "high", "critical"]
-SKIP_DIRS = {".git", ".venv", "venv", "env", "__pycache__", "node_modules", "build", "dist",
-             ".tox", ".nox", ".mypy_cache", ".ruff_cache", ".pytest_cache", "site-packages"}
-EOL_MINOR = 10          # 3.10 and earlier reached EOL (2026-10-01)
+SKIP_DIRS = {
+    ".git",
+    ".venv",
+    "venv",
+    "env",
+    "__pycache__",
+    "node_modules",
+    "build",
+    "dist",
+    ".tox",
+    ".nox",
+    ".mypy_cache",
+    ".ruff_cache",
+    ".pytest_cache",
+    "site-packages",
+}
+EOL_MINOR = 10  # 3.10 and earlier reached EOL (2026-10-01)
 
 HTTP_METHODS = {"get", "post", "put", "patch", "delete", "head", "options", "request"}
 SECRET_NAME = re.compile(r"token|secret|passw|nonce|salt|otp|api_?key|session|csrf|reset", re.I)
 SQL_START = re.compile(r"^\s*(select|insert|update|delete|replace|with|create|drop|alter)\b", re.I)
 LOG_METHODS = {"debug", "info", "warning", "warn", "error", "exception", "critical", "log"}
-OLD_TYPING = {"List": (3, 9), "Dict": (3, 9), "Set": (3, 9), "FrozenSet": (3, 9), "Tuple": (3, 9),
-              "Type": (3, 9), "Deque": (3, 9), "DefaultDict": (3, 9), "Optional": (3, 10),
-              "Union": (3, 10), "Callable": (3, 9), "Iterable": (3, 9), "Iterator": (3, 9),
-              "Sequence": (3, 9), "Mapping": (3, 9), "MutableMapping": (3, 9)}
-BUILTIN_NEW = {"List": "list", "Dict": "dict", "Set": "set", "FrozenSet": "frozenset", "Tuple": "tuple",
-               "Type": "type", "Deque": "collections.deque", "DefaultDict": "collections.defaultdict",
-               "Optional": "X | None", "Union": "X | Y"}
+OLD_TYPING = {
+    "List": (3, 9),
+    "Dict": (3, 9),
+    "Set": (3, 9),
+    "FrozenSet": (3, 9),
+    "Tuple": (3, 9),
+    "Type": (3, 9),
+    "Deque": (3, 9),
+    "DefaultDict": (3, 9),
+    "Optional": (3, 10),
+    "Union": (3, 10),
+    "Callable": (3, 9),
+    "Iterable": (3, 9),
+    "Iterator": (3, 9),
+    "Sequence": (3, 9),
+    "Mapping": (3, 9),
+    "MutableMapping": (3, 9),
+}
+BUILTIN_NEW = {
+    "List": "list",
+    "Dict": "dict",
+    "Set": "set",
+    "FrozenSet": "frozenset",
+    "Tuple": "tuple",
+    "Type": "type",
+    "Deque": "collections.deque",
+    "DefaultDict": "collections.defaultdict",
+    "Optional": "X | None",
+    "Union": "X | Y",
+}
 
 
 @dataclass
@@ -110,8 +148,11 @@ def is_str_build(node: ast.AST) -> bool:
         return any(isinstance(v, ast.FormattedValue) for v in node.values)
     if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Mod, ast.Add)):
         left = node.left
-        return (isinstance(left, ast.Constant) and isinstance(left.value, str)) or isinstance(
-            left, ast.JoinedStr) or is_str_build(left)
+        return (
+            (isinstance(left, ast.Constant) and isinstance(left.value, str))
+            or isinstance(left, ast.JoinedStr)
+            or is_str_build(left)
+        )
     if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "format":
         return isinstance(node.func.value, ast.Constant) and isinstance(node.func.value.value, str)
     return False
@@ -135,7 +176,7 @@ class Checker(ast.NodeVisitor):
         self.target = target
         self.is_test = is_test
         self.findings: list[Finding] = []
-        self.imports: dict[str, str] = {}     # alias -> full name (import x as y / from x import y)
+        self.imports: dict[str, str] = {}  # alias -> full name (import x as y / from x import y)
         self.func_stack: list[ast.AST] = []
         self.loop_depth = 0
         self.str_vars: list[set[str]] = [set()]
@@ -181,12 +222,23 @@ class Checker(ast.NodeVisitor):
             self.imports[a.asname or a.name] = f"{mod}.{a.name}" if mod else a.name
             if mod == "typing" and a.name in OLD_TYPING and self.target >= OLD_TYPING[a.name]:
                 new = BUILTIN_NEW.get(a.name, f"collections.abc.{a.name}")
-                self.add("PY060", "low", "Item 37", node, f"typing.{a.name} is legacy syntax",
-                         f"Use {new} (auto-fixable with ruff UP006/UP007/UP035)")
+                self.add(
+                    "PY060",
+                    "low",
+                    "Item 37",
+                    node,
+                    f"typing.{a.name} is legacy syntax",
+                    f"Use {new} (auto-fixable with ruff UP006/UP007/UP035)",
+                )
             if mod == "__future__" and a.name == "annotations" and self.target >= (3, 14):
-                self.add("PY062", "low", "Item 37", node,
-                         "In Python 3.14+, annotations are lazily evaluated so `from __future__ import annotations` is unnecessary (planned for removal)",
-                         "Remove it if requires-python is >=3.14")
+                self.add(
+                    "PY062",
+                    "low",
+                    "Item 37",
+                    node,
+                    "In Python 3.14+, annotations are lazily evaluated so `from __future__ import annotations` is unnecessary (planned for removal)",
+                    "Remove it if requires-python is >=3.14",
+                )
         self.generic_visit(node)
 
     # ---------------------------------------------------------------- functions
@@ -195,18 +247,42 @@ class Checker(ast.NodeVisitor):
         for d in defaults:
             bad = isinstance(d, (ast.List, ast.Dict, ast.Set, ast.ListComp, ast.DictComp, ast.SetComp))
             name = self.resolve(dotted(d.func)) if isinstance(d, ast.Call) else ""
-            if name in {"list", "dict", "set", "collections.defaultdict", "collections.Counter",
-                        "collections.OrderedDict", "collections.deque", "bytearray"}:
+            if name in {
+                "list",
+                "dict",
+                "set",
+                "collections.defaultdict",
+                "collections.Counter",
+                "collections.OrderedDict",
+                "collections.deque",
+                "bytearray",
+            }:
                 bad = True
             if bad:
-                self.add("PY001", "medium", "Item 17", d,
-                         f"Default argument in {node.name}() is a mutable object shared across calls",
-                         "Default to None and create inside the function (document behavior in docstring)")
-            elif name in {"datetime.datetime.now", "datetime.datetime.utcnow", "datetime.date.today",
-                          "time.time", "uuid.uuid4", "random.random"} or name.endswith(".now"):
-                self.add("PY001", "medium", "Item 17", d,
-                         f"Default value {name}() in {node.name}() is evaluated once at definition time",
-                         "Default to None and call inside the function")
+                self.add(
+                    "PY001",
+                    "medium",
+                    "Item 17",
+                    d,
+                    f"Default argument in {node.name}() is a mutable object shared across calls",
+                    "Default to None and create inside the function (document behavior in docstring)",
+                )
+            elif name in {
+                "datetime.datetime.now",
+                "datetime.datetime.utcnow",
+                "datetime.date.today",
+                "time.time",
+                "uuid.uuid4",
+                "random.random",
+            } or name.endswith(".now"):
+                self.add(
+                    "PY001",
+                    "medium",
+                    "Item 17",
+                    d,
+                    f"Default value {name}() in {node.name}() is evaluated once at definition time",
+                    "Default to None and call inside the function",
+                )
         self.func_stack.append(node)
         self.str_vars.append(set())
         self.list_vars.append(set())
@@ -243,10 +319,12 @@ class Checker(ast.NodeVisitor):
             for t in node.targets:
                 if isinstance(t, ast.Name):
                     if isinstance(node.value, (ast.Constant, ast.JoinedStr)) and isinstance(
-                            getattr(node.value, "value", ""), str):
+                        getattr(node.value, "value", ""), str
+                    ):
                         self.str_vars[-1].add(t.id)
                     if isinstance(node.value, ast.List) or (
-                            isinstance(node.value, ast.Call) and dotted(node.value.func) == "list"):
+                        isinstance(node.value, ast.Call) and dotted(node.value.func) == "list"
+                    ):
                         self.list_vars[-1].add(t.id)
         self.generic_visit(node)
 
@@ -255,28 +333,48 @@ class Checker(ast.NodeVisitor):
             if isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
                 self.str_vars[-1].add(node.target.id)
             if isinstance(node.value, ast.List) or (
-                    isinstance(node.value, ast.Call) and dotted(node.value.func) == "list"):
+                isinstance(node.value, ast.Call) and dotted(node.value.func) == "list"
+            ):
                 self.list_vars[-1].add(node.target.id)
         self.generic_visit(node)
 
     def visit_AugAssign(self, node: ast.AugAssign) -> None:
-        if (self.loop_depth > 0 and isinstance(node.op, ast.Add) and isinstance(node.target, ast.Name)
-                and node.target.id in self.str_vars[-1]):
-            self.add("PY050", "medium", "Item 58", node,
-                     f"Using += on string `{node.target.id}` inside a loop (can degrade to quadratic time)",
-                     "Collect parts in a list and use ''.join(), or stream directly to a file")
+        if (
+            self.loop_depth > 0
+            and isinstance(node.op, ast.Add)
+            and isinstance(node.target, ast.Name)
+            and node.target.id in self.str_vars[-1]
+        ):
+            self.add(
+                "PY050",
+                "medium",
+                "Item 58",
+                node,
+                f"Using += on string `{node.target.id}` inside a loop (can degrade to quadratic time)",
+                "Collect parts in a list and use ''.join(), or stream directly to a file",
+            )
         self.generic_visit(node)
 
     def visit_Compare(self, node: ast.Compare) -> None:
         for op, comp in zip(node.ops, node.comparators, strict=True):
             if isinstance(op, (ast.Eq, ast.NotEq)) and (is_const(comp, None) or is_const(node.left, None)):
-                self.add("PY006", "low", "Item 7", node, "Comparing to None with == / !=",
-                         "Use `is None` / `is not None`")
-            if (isinstance(op, (ast.In, ast.NotIn)) and self.loop_depth > 0 and isinstance(comp, ast.Name)
-                    and comp.id in self.list_vars[-1]):
-                self.add("PY051", "medium", "Item 57", node,
-                         f"Membership check `in` on list `{comp.id}` inside a loop (can become O(n^2) overall)",
-                         "Use a set (or dict / set+list pair if order matters)")
+                self.add(
+                    "PY006", "low", "Item 7", node, "Comparing to None with == / !=", "Use `is None` / `is not None`"
+                )
+            if (
+                isinstance(op, (ast.In, ast.NotIn))
+                and self.loop_depth > 0
+                and isinstance(comp, ast.Name)
+                and comp.id in self.list_vars[-1]
+            ):
+                self.add(
+                    "PY051",
+                    "medium",
+                    "Item 57",
+                    node,
+                    f"Membership check `in` on list `{comp.id}` inside a loop (can become O(n^2) overall)",
+                    "Use a set (or dict / set+list pair if order matters)",
+                )
         self.generic_visit(node)
 
     # ---------------------------------------------------------------- exceptions
@@ -301,30 +399,56 @@ class Checker(ast.NodeVisitor):
     def _check_handler(self, h: ast.ExceptHandler) -> None:
         reraises = any(isinstance(n, ast.Raise) for n in ast.walk(h))
         if h.type is None:
-            self.add("PY002", "high", "Item 42", h,
-                     "Bare `except:` also catches KeyboardInterrupt and SystemExit",
-                     "Catch a specific exception type (or `except Exception` at top-level boundaries)")
+            self.add(
+                "PY002",
+                "high",
+                "Item 42",
+                h,
+                "Bare `except:` also catches KeyboardInterrupt and SystemExit",
+                "Catch a specific exception type (or `except Exception` at top-level boundaries)",
+            )
         elif dotted(h.type) == "BaseException" and not reraises:
-            self.add("PY003", "high", "Item 42", h,
-                     "`except BaseException` without re-raising breaks Ctrl-C and cancellation",
-                     "Use `except Exception` or re-raise after cleanup")
-        body = [s for s in h.body if not (isinstance(s, ast.Expr) and isinstance(s.value, ast.Constant)
-                                          and isinstance(s.value.value, str))]
-        if all(isinstance(s, (ast.Pass, ast.Continue)) or (isinstance(s, ast.Expr) and is_const(s.value, ...))
-               for s in body):
+            self.add(
+                "PY003",
+                "high",
+                "Item 42",
+                h,
+                "`except BaseException` without re-raising breaks Ctrl-C and cancellation",
+                "Use `except Exception` or re-raise after cleanup",
+            )
+        body = [
+            s
+            for s in h.body
+            if not (isinstance(s, ast.Expr) and isinstance(s.value, ast.Constant) and isinstance(s.value.value, str))
+        ]
+        if all(
+            isinstance(s, (ast.Pass, ast.Continue)) or (isinstance(s, ast.Expr) and is_const(s.value, ...))
+            for s in body
+        ):
             names = (dotted(h.type) or "exception") if h.type is not None else "all exceptions"
             sev = "medium" if h.type is not None and dotted(h.type) not in {"Exception", "BaseException"} else "high"
-            self.add("PY004", sev, "Item 42", h, f"Catching {names} and doing nothing (silently hides failures)",
-                     "Do not catch if you cannot handle it; otherwise log and comment why (or use contextlib.suppress)")
+            self.add(
+                "PY004",
+                sev,
+                "Item 42",
+                h,
+                f"Catching {names} and doing nothing (silently hides failures)",
+                "Do not catch if you cannot handle it; otherwise log and comment why (or use contextlib.suppress)",
+            )
 
     def _check_finally(self, stmt: ast.stmt) -> None:
         for n in ast.walk(stmt):
             if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
                 return
             if isinstance(n, (ast.Return, ast.Break, ast.Continue)):
-                self.add("PY005", "high", "Item 46", n,
-                         "return/break/continue inside `finally` suppresses active exceptions (SyntaxWarning in 3.14)",
-                         "Keep only cleanup in `finally` and return outside `try`")
+                self.add(
+                    "PY005",
+                    "high",
+                    "Item 46",
+                    n,
+                    "return/break/continue inside `finally` suppresses active exceptions (SyntaxWarning in 3.14)",
+                    "Keep only cleanup in `finally` and return outside `try`",
+                )
                 return
 
     def visit_Raise(self, node: ast.Raise) -> None:
@@ -332,15 +456,23 @@ class Checker(ast.NodeVisitor):
             h = self.handler_stack[-1]
             is_reraise = isinstance(node.exc, ast.Name) and h.name is not None and node.exc.id == h.name
             if not is_reraise and isinstance(node.exc, ast.Call):
-                self.add("PY009", "low", "Item 43", node,
-                         "Raising a new exception inside `except` without `from` obscures the causal chain",
-                         "Use `raise NewError(...) from exc` (or `from None` to hide the cause)")
+                self.add(
+                    "PY009",
+                    "low",
+                    "Item 43",
+                    node,
+                    "Raising a new exception inside `except` without `from` obscures the causal chain",
+                    "Use `raise NewError(...) from exc` (or `from None` to hide the cause)",
+                )
         self.generic_visit(node)
 
     # ---------------------------------------------------------------- tarfile tracking
     def _is_tar_open(self, node: ast.AST) -> bool:
         return isinstance(node, ast.Call) and self.resolve(dotted(node.func)) in {
-            "tarfile.open", "tarfile.TarFile", "tarfile.TarFile.open"}
+            "tarfile.open",
+            "tarfile.TarFile",
+            "tarfile.TarFile.open",
+        }
 
     def _is_tar_receiver(self, node: ast.Call) -> bool:
         if not isinstance(node.func, ast.Attribute):
@@ -363,9 +495,14 @@ class Checker(ast.NodeVisitor):
         if isinstance(node.value, ast.Call):
             name = self.resolve(dotted(node.value.func))
             if name in {"asyncio.create_task", "asyncio.ensure_future"}:
-                self.add("PY042", "medium", "Item 53", node,
-                         f"Return value of {name}() is discarded (task may be garbage-collected mid-flight)",
-                         "Use asyncio.TaskGroup, or store tasks in a set with add_done_callback(set.discard)")
+                self.add(
+                    "PY042",
+                    "medium",
+                    "Item 53",
+                    node,
+                    f"Return value of {name}() is discarded (task may be garbage-collected mid-flight)",
+                    "Use asyncio.TaskGroup, or store tasks in a set with add_done_callback(set.discard)",
+                )
         self.generic_visit(node)
 
     def visit_Call(self, node: ast.Call) -> None:
@@ -378,126 +515,283 @@ class Checker(ast.NodeVisitor):
     def _check_call(self, node: ast.Call, name: str, attr: str) -> None:
         # --- correctness
         if name in {"datetime.datetime.utcnow", "datetime.datetime.utcfromtimestamp"} or (
-                attr in {"utcnow", "utcfromtimestamp"} and "datetime" in dotted(node.func)):
-            self.add("PY007", "medium", "Item 48", node,
-                     f"{attr}() returns a naive datetime and was deprecated in Python 3.12",
-                     "Use datetime.now(UTC) / datetime.fromtimestamp(ts, tz=UTC)")
+            attr in {"utcnow", "utcfromtimestamp"} and "datetime" in dotted(node.func)
+        ):
+            self.add(
+                "PY007",
+                "medium",
+                "Item 48",
+                node,
+                f"{attr}() returns a naive datetime and was deprecated in Python 3.12",
+                "Use datetime.now(UTC) / datetime.fromtimestamp(ts, tz=UTC)",
+            )
         if name in {"open", "io.open"} or (attr in {"open", "read_text", "write_text"} and name.startswith("pathlib")):
             mode_kw = kw(node, "mode")
             mode = node.args[1] if len(node.args) > 1 else (mode_kw.value if mode_kw else None)
             binary = isinstance(mode, ast.Constant) and isinstance(mode.value, str) and "b" in mode.value
-            if not binary and kw(node, "encoding") is None and not has_kwargs_splat(node) and len(node.args) < 4:
-                if self.target < (3, 15):
-                    self.add("PY008", "low", "Item 11", node,
-                             "open() without `encoding` is locale-dependent in Python 3.14 and earlier (mojibake on Windows)",
-                             'Specify encoding="utf-8"')
+            if (
+                not binary
+                and kw(node, "encoding") is None
+                and not has_kwargs_splat(node)
+                and len(node.args) < 4
+                and self.target < (3, 15)
+            ):
+                self.add(
+                    "PY008",
+                    "low",
+                    "Item 11",
+                    node,
+                    "open() without `encoding` is locale-dependent in Python 3.14 and earlier (mojibake on Windows)",
+                    'Specify encoding="utf-8"',
+                )
         # --- security
-        if name in {"pickle.load", "pickle.loads", "pickle.Unpickler", "cPickle.loads", "dill.load", "dill.loads",
-                    "shelve.open", "marshal.load", "marshal.loads", "joblib.load", "pandas.read_pickle"}:
-            self.add("PY020", "high", "Item 62", node,
-                     f"{name}() can execute arbitrary code during deserialization (Critical if data is untrusted)",
-                     "Use JSON + validation for untrusted data; for internal caches verify file permissions and HMAC signatures")
+        if name in {
+            "pickle.load",
+            "pickle.loads",
+            "pickle.Unpickler",
+            "cPickle.loads",
+            "dill.load",
+            "dill.loads",
+            "shelve.open",
+            "marshal.load",
+            "marshal.loads",
+            "joblib.load",
+            "pandas.read_pickle",
+        }:
+            self.add(
+                "PY020",
+                "high",
+                "Item 62",
+                node,
+                f"{name}() can execute arbitrary code during deserialization (Critical if data is untrusted)",
+                "Use JSON + validation for untrusted data; for internal caches verify file permissions and HMAC signatures",
+            )
         if name in {"yaml.load", "yaml.load_all"}:
-            loader = kw(node, "Loader") or (ast.keyword(arg="Loader", value=node.args[1]) if len(node.args) > 1 else None)
+            loader = kw(node, "Loader") or (
+                ast.keyword(arg="Loader", value=node.args[1]) if len(node.args) > 1 else None
+            )
             lname = dotted(loader.value) if loader else ""
             if not lname.endswith(("SafeLoader", "CSafeLoader", "BaseLoader")):
-                self.add("PY021", "high", "Item 62", node,
-                         "yaml.load with an unsafe Loader can construct arbitrary objects",
-                         "Use yaml.safe_load()")
+                self.add(
+                    "PY021",
+                    "high",
+                    "Item 62",
+                    node,
+                    "yaml.load with an unsafe Loader can construct arbitrary objects",
+                    "Use yaml.safe_load()",
+                )
         if name in {"yaml.unsafe_load", "yaml.full_load"}:
-            self.add("PY021", "high", "Item 62", node,
-                     f"{name}() allows constructing arbitrary objects", "Use yaml.safe_load()")
+            self.add(
+                "PY021",
+                "high",
+                "Item 62",
+                node,
+                f"{name}() allows constructing arbitrary objects",
+                "Use yaml.safe_load()",
+            )
         if name in {"eval", "exec"} and node.args and not isinstance(node.args[0], ast.Constant):
-            self.add("PY022", "high", "Item 63", node,
-                     f"Dynamic value passed to {name}() (Critical if attacker-controlled input reaches it)",
-                     "Use ast.literal_eval, json.loads, or a dedicated parser")
-        if name.startswith(("subprocess.", "asyncio.create_subprocess_shell")) or name == "asyncio.create_subprocess_shell":
+            self.add(
+                "PY022",
+                "high",
+                "Item 63",
+                node,
+                f"Dynamic value passed to {name}() (Critical if attacker-controlled input reaches it)",
+                "Use ast.literal_eval, json.loads, or a dedicated parser",
+            )
+        if (
+            name.startswith(("subprocess.", "asyncio.create_subprocess_shell"))
+            or name == "asyncio.create_subprocess_shell"
+        ):
             shell = kw(node, "shell")
             dynamic = bool(node.args) and not isinstance(node.args[0], (ast.Constant, ast.List, ast.Tuple))
             if (shell is not None and not is_const(shell.value, False)) or name == "asyncio.create_subprocess_shell":
                 sev = "high" if dynamic or (node.args and is_str_build(node.args[0])) else "low"
-                self.add("PY023", sev, "Item 64", node,
-                         "Running command via shell (command injection risk if external values are interpolated)",
-                         'Pass an argument list: subprocess.run(["cmd", arg], check=True)')
-            if name in {"subprocess.run", "subprocess.call", "subprocess.check_call", "subprocess.check_output"} \
-                    and kw(node, "timeout") is None and self.in_async():
-                self.add("PY041", "medium", "Item 52", node,
-                         f"{name}() blocks the event loop inside an async function",
-                         "Use asyncio.create_subprocess_exec or wrap with asyncio.to_thread")
+                self.add(
+                    "PY023",
+                    sev,
+                    "Item 64",
+                    node,
+                    "Running command via shell (command injection risk if external values are interpolated)",
+                    'Pass an argument list: subprocess.run(["cmd", arg], check=True)',
+                )
+            if (
+                name in {"subprocess.run", "subprocess.call", "subprocess.check_call", "subprocess.check_output"}
+                and kw(node, "timeout") is None
+                and self.in_async()
+            ):
+                self.add(
+                    "PY041",
+                    "medium",
+                    "Item 52",
+                    node,
+                    f"{name}() blocks the event loop inside an async function",
+                    "Use asyncio.create_subprocess_exec or wrap with asyncio.to_thread",
+                )
         if name in {"os.system", "os.popen", "os.popen2", "os.popen3", "commands.getoutput"}:
             sev = "high" if node.args and not isinstance(node.args[0], ast.Constant) else "medium"
-            self.add("PY024", sev, "Item 64", node, f"{name}() executes commands through a shell",
-                     'Use subprocess.run(["cmd", arg], check=True, timeout=...)')
+            self.add(
+                "PY024",
+                sev,
+                "Item 64",
+                node,
+                f"{name}() executes commands through a shell",
+                'Use subprocess.run(["cmd", arg], check=True, timeout=...)',
+            )
         is_requests = name.startswith("requests.") and name.split(".")[-1] in HTTP_METHODS
         is_urlopen = name in {"urllib.request.urlopen", "urllib2.urlopen"}
         if (is_requests or is_urlopen) and kw(node, "timeout") is None and not has_kwargs_splat(node):
-            self.add("PY025", "high", "Item 65", node,
-                     f"{name}() has no timeout (can hang indefinitely if the peer does not respond)",
-                     "Always pass a timeout, e.g. timeout=(3.05, 27)")
-        if (is_requests or name.startswith(("httpx.", "aiohttp."))) and self.in_async():
-            if is_requests:
-                self.add("PY041", "high", "Item 52", node,
-                         f"{name}() blocks the event loop inside an async function",
-                         "Use httpx.AsyncClient / aiohttp, or wrap with await asyncio.to_thread(...)")
+            self.add(
+                "PY025",
+                "high",
+                "Item 65",
+                node,
+                f"{name}() has no timeout (can hang indefinitely if the peer does not respond)",
+                "Always pass a timeout, e.g. timeout=(3.05, 27)",
+            )
+        if is_requests and self.in_async():
+            self.add(
+                "PY041",
+                "high",
+                "Item 52",
+                node,
+                f"{name}() blocks the event loop inside an async function",
+                "Use httpx.AsyncClient / aiohttp, or wrap with await asyncio.to_thread(...)",
+            )
         if is_urlopen and self.in_async():
-            self.add("PY041", "high", "Item 52", node,
-                     "urlopen() blocks the event loop inside an async function", "Use an async HTTP client")
+            self.add(
+                "PY041",
+                "high",
+                "Item 52",
+                node,
+                "urlopen() blocks the event loop inside an async function",
+                "Use an async HTTP client",
+            )
         v = kw(node, "verify")
         if v is not None and is_const(v.value, False):
-            self.add("PY026", "high", "Item 65", node,
-                     "verify=False disables TLS certificate and hostname verification (MITM risk)",
-                     'For internal CAs use verify="/path/ca.pem"; fix the underlying certificate issue')
+            self.add(
+                "PY026",
+                "high",
+                "Item 65",
+                node,
+                "verify=False disables TLS certificate and hostname verification (MITM risk)",
+                'For internal CAs use verify="/path/ca.pem"; fix the underlying certificate issue',
+            )
         if name in {"ssl._create_unverified_context", "ssl._create_stdlib_context"}:
-            self.add("PY026", "high", "Item 65", node,
-                     f"{name}() does not verify TLS certificates", "Use ssl.create_default_context()")
+            self.add(
+                "PY026",
+                "high",
+                "Item 65",
+                node,
+                f"{name}() does not verify TLS certificates",
+                "Use ssl.create_default_context()",
+            )
         if attr in {"extractall", "extract"} and kw(node, "filter") is None and self._is_tar_receiver(node):
             sev = "high" if self.target < (3, 14) else "medium"
-            self.add("PY027", sev, "Item 66", node,
-                     "tarfile extraction without `filter=` (defaults to fully trusted in Python <=3.13; path traversal risk)",
-                     'Use extractall(dest, filter="data"); also cap total size and member count for untrusted archives')
+            self.add(
+                "PY027",
+                sev,
+                "Item 66",
+                node,
+                "tarfile extraction without `filter=` (defaults to fully trusted in Python <=3.13; path traversal risk)",
+                'Use extractall(dest, filter="data"); also cap total size and member count for untrusted archives',
+            )
         if name.startswith("random.") and name.split(".")[-1] in {
-                "random", "randint", "randrange", "choice", "choices", "getrandbits", "randbytes", "sample", "shuffle"}:
+            "random",
+            "randint",
+            "randrange",
+            "choice",
+            "choices",
+            "getrandbits",
+            "randbytes",
+            "sample",
+            "shuffle",
+        }:
             ctx = self.func_name()
             parent_target = getattr(node, "_assign_target", "")
             if SECRET_NAME.search(ctx) or SECRET_NAME.search(parent_target):
-                self.add("PY028", "high", "Item 67", node,
-                         f"Using `random` to generate secret value ({ctx or parent_target}); output is predictable",
-                         "Use secrets.token_urlsafe(32) / secrets.choice")
-        if name in {"hashlib.md5", "hashlib.sha1"} or (name == "hashlib.new" and node.args and isinstance(
-                node.args[0], ast.Constant) and str(node.args[0].value).lower() in {"md5", "sha1"}):
-            if kw(node, "usedforsecurity") is None:
-                ctx = self.func_name()
-                sev = "high" if SECRET_NAME.search(ctx) or "password" in ctx.lower() else "medium"
-                self.add("PY029", sev, "Item 67", node,
-                         f"{name}() is not collision-resistant and unsuitable for security",
-                         "Pass usedforsecurity=False for checksums; use scrypt/argon2 for passwords, hmac+sha256 for MACs")
+                self.add(
+                    "PY028",
+                    "high",
+                    "Item 67",
+                    node,
+                    f"Using `random` to generate secret value ({ctx or parent_target}); output is predictable",
+                    "Use secrets.token_urlsafe(32) / secrets.choice",
+                )
+        if (
+            name in {"hashlib.md5", "hashlib.sha1"}
+            or (
+                name == "hashlib.new"
+                and node.args
+                and isinstance(node.args[0], ast.Constant)
+                and str(node.args[0].value).lower() in {"md5", "sha1"}
+            )
+        ) and kw(node, "usedforsecurity") is None:
+            ctx = self.func_name()
+            sev = "high" if SECRET_NAME.search(ctx) or "password" in ctx.lower() else "medium"
+            self.add(
+                "PY029",
+                sev,
+                "Item 67",
+                node,
+                f"{name}() is not collision-resistant and unsuitable for security",
+                "Pass usedforsecurity=False for checksums; use scrypt/argon2 for passwords, hmac+sha256 for MACs",
+            )
         if name in {"hashlib.sha256", "hashlib.sha512"} and "passw" in self.func_name().lower():
-            self.add("PY029", "high", "Item 67", node,
-                     "Hashing passwords with a raw digest (vulnerable to brute-force attacks)",
-                     "Use hashlib.scrypt, argon2-cffi, or bcrypt")
+            self.add(
+                "PY029",
+                "high",
+                "Item 67",
+                node,
+                "Hashing passwords with a raw digest (vulnerable to brute-force attacks)",
+                "Use hashlib.scrypt, argon2-cffi, or bcrypt",
+            )
         if name == "tempfile.mktemp":
-            self.add("PY030", "medium", "Item 66", node,
-                     "tempfile.mktemp() is vulnerable to race conditions (deprecated)",
-                     "Use NamedTemporaryFile, mkstemp, or TemporaryDirectory")
-        if attr in {"execute", "executemany", "executescript", "raw", "text"} and node.args and is_str_build(node.args[0]):
-            if SQL_START.search(literal_text(node.args[0])) or attr in {"execute", "executemany", "executescript"}:
-                self.add("PY031", "high", "Item 68", node,
-                         "SQL query built with f-string / % / format / + (SQL injection risk)",
-                         'Use parameterized queries: cur.execute("... WHERE id = ?", (uid,))')
+            self.add(
+                "PY030",
+                "medium",
+                "Item 66",
+                node,
+                "tempfile.mktemp() is vulnerable to race conditions (deprecated)",
+                "Use NamedTemporaryFile, mkstemp, or TemporaryDirectory",
+            )
+        if (
+            attr in {"execute", "executemany", "executescript", "raw", "text"}
+            and node.args
+            and is_str_build(node.args[0])
+            and (SQL_START.search(literal_text(node.args[0])) or attr in {"execute", "executemany", "executescript"})
+        ):
+            self.add(
+                "PY031",
+                "high",
+                "Item 68",
+                node,
+                "SQL query built with f-string / % / format / + (SQL injection risk)",
+                'Use parameterized queries: cur.execute("... WHERE id = ?", (uid,))',
+            )
         # --- concurrency
         if name == "time.sleep" and self.in_async():
-            self.add("PY040", "high", "Item 52", node,
-                     "time.sleep() inside an async function blocks the entire event loop",
-                     "Use `await asyncio.sleep(...)`")
+            self.add(
+                "PY040",
+                "high",
+                "Item 52",
+                node,
+                "time.sleep() inside an async function blocks the entire event loop",
+                "Use `await asyncio.sleep(...)`",
+            )
         # --- style
         if attr in LOG_METHODS and node.args and isinstance(node.args[0], ast.JoinedStr):
             recv = dotted(node.func.value) if isinstance(node.func, ast.Attribute) else ""
             if "log" in recv.lower():
                 arg_i = 1 if attr == "log" else 0
                 if len(node.args) > arg_i and isinstance(node.args[arg_i], ast.JoinedStr):
-                    self.add("PY061", "low", "Item 47", node,
-                             "Passing an f-string to logging formats the message even when the level is disabled",
-                             'Pass arguments lazily: logger.info("x=%s", x)')
+                    self.add(
+                        "PY061",
+                        "low",
+                        "Item 47",
+                        node,
+                        "Passing an f-string to logging formats the message even when the level is disabled",
+                        'Pass arguments lazily: logger.info("x=%s", x)',
+                    )
 
 
 class AssignTagger(ast.NodeVisitor):
@@ -523,8 +817,10 @@ def parse_lower_bound(spec: str) -> tuple[int, int] | None:
 def check_pyproject(path: Path) -> tuple[list[Finding], tuple[int, int] | None]:
     out: list[Finding] = []
     if tomllib is None:
-        print("warning: tomllib is unavailable in this Python; skipping pyproject.toml audit (use Python 3.11+)",
-              file=sys.stderr)
+        print(
+            "warning: tomllib is unavailable in this Python; skipping pyproject.toml audit (use Python 3.11+)",
+            file=sys.stderr,
+        )
         return out, None
     try:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
@@ -537,35 +833,87 @@ def check_pyproject(path: Path) -> tuple[list[Finding], tuple[int, int] | None]:
     is_package = "build-system" in data
     tool_uv = data.get("tool", {}).get("uv", {}) if isinstance(data.get("tool"), dict) else {}
     if not is_package and not (isinstance(tool_uv, dict) and tool_uv.get("package") is False):
-        out.append(Finding("PY070", "low", "Item 73", p, 1,
-                           "Missing [build-system] (cannot build or install as a package)",
-                           'Add [build-system] (uv_build / hatchling) for libraries or CLIs, or set `[tool.uv] package = false` for non-packaged apps'))
+        out.append(
+            Finding(
+                "PY070",
+                "low",
+                "Item 73",
+                p,
+                1,
+                "Missing [build-system] (cannot build or install as a package)",
+                "Add [build-system] (uv_build / hatchling) for libraries or CLIs, or set `[tool.uv] package = false` for non-packaged apps",
+            )
+        )
     rp = project.get("requires-python")
     lower = None
     if not rp:
-        out.append(Finding("PY071", "medium", "Item 1", p, 1,
-                           "Missing requires-python (target Python version is ambiguous)",
-                           'Add `requires-python = ">=3.12"` (or appropriate floor)'))
+        out.append(
+            Finding(
+                "PY071",
+                "medium",
+                "Item 1",
+                p,
+                1,
+                "Missing requires-python (target Python version is ambiguous)",
+                'Add `requires-python = ">=3.12"` (or appropriate floor)',
+            )
+        )
     else:
         lower = parse_lower_bound(str(rp))
         if lower and lower[0] == 3 and lower[1] <= EOL_MINOR:
-            out.append(Finding("PY073", "high", "Item 1", p, 1,
-                               f"requires-python = {rp!r} allows EOL Python versions (3.10 and earlier reached EOL 2026-10-01)",
-                               "Consider raising the floor to >=3.11 (>=3.12 for new projects); confirm user impact first"))
+            out.append(
+                Finding(
+                    "PY073",
+                    "high",
+                    "Item 1",
+                    p,
+                    1,
+                    f"requires-python = {rp!r} allows EOL Python versions (3.10 and earlier reached EOL 2026-10-01)",
+                    "Consider raising the floor to >=3.11 (>=3.12 for new projects); confirm user impact first",
+                )
+            )
         if re.search(r"<\s*4|<=\s*3\.\d+|<\s*3\.\d+", str(rp)):
-            out.append(Finding("PY074", "low", "Item 73", p, 1,
-                               f"requires-python = {rp!r} sets an upper bound (breaks dependency resolution on newer Python versions)",
-                               "Remove the upper bound and specify only the lower bound"))
+            out.append(
+                Finding(
+                    "PY074",
+                    "low",
+                    "Item 73",
+                    p,
+                    1,
+                    f"requires-python = {rp!r} sets an upper bound (breaks dependency resolution on newer Python versions)",
+                    "Remove the upper bound and specify only the lower bound",
+                )
+            )
     lic = project.get("license")
     if isinstance(lic, dict):
-        out.append(Finding("PY072", "low", "Item 73", p, 1,
-                           "Table-style `license` is deprecated under PEP 639",
-                           'Use an SPDX expression like `license = "MIT"` with `license-files = ["LICENSE"]`'))
+        out.append(
+            Finding(
+                "PY072",
+                "low",
+                "Item 73",
+                p,
+                1,
+                "Table-style `license` is deprecated under PEP 639",
+                'Use an SPDX expression like `license = "MIT"` with `license-files = ["LICENSE"]`',
+            )
+        )
     classifiers = project.get("classifiers", [])
-    if isinstance(classifiers, list) and any(str(c).startswith("License ::") for c in classifiers) and isinstance(lic, str):
-        out.append(Finding("PY072", "low", "Item 73", p, 1,
-                           "SPDX `license` and legacy `License ::` classifier are both present",
-                           "Remove the `License ::` classifier"))
+    if (
+        isinstance(classifiers, list)
+        and any(str(c).startswith("License ::") for c in classifiers)
+        and isinstance(lic, str)
+    ):
+        out.append(
+            Finding(
+                "PY072",
+                "low",
+                "Item 73",
+                p,
+                1,
+                "SPDX `license` and legacy `License ::` classifier are both present",
+                "Remove the `License ::` classifier",
+            )
+        )
     return out, lower
 
 
@@ -605,12 +953,17 @@ def parse_version(s: str) -> tuple[int, int]:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         description="Detect common pitfalls in Python source files and pyproject.toml (effective-python skill).",
-        epilog="Exit codes: 0=no findings, 1=findings reported, 2=CLI, I/O, or parse error")
+        epilog="Exit codes: 0=no findings, 1=findings reported, 2=CLI, I/O, or parse error",
+    )
     ap.add_argument("paths", nargs="+", type=Path, help="Files or directories to check")
     ap.add_argument("--format", choices=["text", "json"], default="text")
     ap.add_argument("--min-severity", choices=SEVERITIES, default="low")
-    ap.add_argument("--target-version", type=parse_version, default=None,
-                    help="Target Python version (default: lower bound from pyproject.toml, else running Python)")
+    ap.add_argument(
+        "--target-version",
+        type=parse_version,
+        default=None,
+        help="Target Python version (default: lower bound from pyproject.toml, else running Python)",
+    )
     ap.add_argument("--exclude", nargs="*", default=[], help="Glob patterns to exclude (e.g. 'tests/*' 'migrations/*')")
     ap.add_argument("--no-pyproject", action="store_true", help="Skip pyproject.toml audit")
     args = ap.parse_args(argv)
@@ -644,9 +997,17 @@ def main(argv: list[str] | None = None) -> int:
         try:
             tree = ast.parse(src, filename=str(f))
         except SyntaxError as exc:
-            findings.append(Finding("PY000", "high", "Item 6", str(f), exc.lineno or 0,
-                                    f"Cannot parse with Python {sys.version_info.major}.{sys.version_info.minor}: {exc.msg}",
-                                    "Fix the syntax error, or run check_py.py with the target Python version if using newer syntax"))
+            findings.append(
+                Finding(
+                    "PY000",
+                    "high",
+                    "Item 6",
+                    str(f),
+                    exc.lineno or 0,
+                    f"Cannot parse with Python {sys.version_info.major}.{sys.version_info.minor}: {exc.msg}",
+                    "Fix the syntax error, or run check_py.py with the target Python version if using newer syntax",
+                )
+            )
             parse_failed = True
             continue
         AssignTagger().visit(tree)
@@ -660,14 +1021,25 @@ def main(argv: list[str] | None = None) -> int:
     shown.sort(key=lambda x: (-SEVERITIES.index(x.severity), x.file, x.line))
 
     if args.format == "json":
-        print(json.dumps({"target_version": f"{target[0]}.{target[1]}",
-                          "python": f"{sys.version_info.major}.{sys.version_info.minor}",
-                          "files": len(files), "pyproject": str(pyproject) if pyproject else None,
-                          "findings": [asdict(x) for x in shown]}, ensure_ascii=False, indent=2))
+        print(
+            json.dumps(
+                {
+                    "target_version": f"{target[0]}.{target[1]}",
+                    "python": f"{sys.version_info.major}.{sys.version_info.minor}",
+                    "files": len(files),
+                    "pyproject": str(pyproject) if pyproject else None,
+                    "findings": [asdict(x) for x in shown],
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
     else:
-        print(f"# check_py: target Python {target[0]}.{target[1]} / parsed with Python "
-              f"{sys.version_info.major}.{sys.version_info.minor} / {len(files)} files"
-              + (f" / {pyproject}" if pyproject else ""))
+        print(
+            f"# check_py: target Python {target[0]}.{target[1]} / parsed with Python "
+            f"{sys.version_info.major}.{sys.version_info.minor} / {len(files)} files"
+            + (f" / {pyproject}" if pyproject else "")
+        )
         print("# Findings are heuristic candidates; evaluate in context.")
         for x in shown:
             print(f"[{x.severity.upper()}] {x.id} {x.file}:{x.line} ({x.item}) {x.message}\n    -> {x.fix}")

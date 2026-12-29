@@ -43,12 +43,12 @@ Related: OWASP Top 10 for LLM Applications 2025 / OWASP Top 10 for Agentic Appli
 action = json.loads(llm_output)
 getattr(service, action["method"])(**action["args"])
 # GOOD: only allowlisted tools, schema-validated args, authorized as the end user
-TOOLS = {"get_order": GetOrderArgs}               # pydantic model
+TOOLS = {"get_order": GetOrderArgs}  # pydantic model
 name = action.get("tool")
 if name not in TOOLS:
     raise ToolNotAllowed(name)
 args = TOOLS[name].model_validate(action.get("args", {}))
-result = run_tool(name, args, acting_user=current_user)   # authorize as current_user
+result = run_tool(name, args, acting_user=current_user)  # authorize as current_user
 ```
 
 ## 3. Designing Assuming Prompt Injection

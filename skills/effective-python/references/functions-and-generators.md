@@ -21,7 +21,9 @@ def add(item, bucket=[]):
     bucket.append(item)
     return bucket
 
+
 def log(msg, when=datetime.now()): ...
+
 
 # Do
 def add(item: str, bucket: list[str] | None = None) -> list[str]:
@@ -38,7 +40,9 @@ def add(item: str, bucket: list[str] | None = None) -> list[str]:
 ## Item 18: Use Keyword-Only and Positional-Only Parameters (Book Items 35, 37)
 ```python
 def fetch(url: str, /, *, timeout: float = 10.0, retries: int = 3) -> bytes: ...
-fetch("https://example.com", timeout=5)     # timeout must be passed by name
+
+
+fetch("https://example.com", timeout=5)  # timeout must be passed by name
 ```
 - Make boolean and numeric options keyword-only (after `*`) so call sites remain self-documenting.
 - Make parameters positional-only (before `/`) when you do not want their names frozen into the public API.
@@ -52,6 +56,7 @@ def safe_div(a, b):
         return a / b
     except ZeroDivisionError:
         return None
+
 
 # Do
 def div(a: float, b: float) -> float:
@@ -73,12 +78,13 @@ class Stats:
     median: float
     stdev: float
 
+
 def summarize(xs: Sequence[float]) -> Stats: ...
 ```
 
 ## Item 21: Preserve Metadata with `functools.wraps` (Book Item 38)
 ```python
-def retry[**P, R](times: int) -> Callable[[Callable[P, R]], Callable[P, R]]:   # Python 3.12+ syntax
+def retry[**P, R](times: int) -> Callable[[Callable[P, R]], Callable[P, R]]:  # Python 3.12+ syntax
     def deco(fn: Callable[P, R]) -> Callable[P, R]:
         @functools.wraps(fn)
         def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
@@ -89,7 +95,9 @@ def retry[**P, R](times: int) -> Callable[[Callable[P, R]], Callable[P, R]]:   #
                     if attempt == times - 1:
                         raise
             raise AssertionError("unreachable")
+
         return wrapper
+
     return deco
 ```
 - Without `@functools.wraps`, `__name__`, `__doc__`, and `inspect.signature` are lost, breaking debugging, help output, and doc generation.
@@ -99,12 +107,12 @@ def retry[**P, R](times: int) -> Callable[[Callable[P, R]], Callable[P, R]]:   #
 - Rebinding an outer variable inside a closure requires `nonlocal`. Once state grows beyond trivial counters, switch to a class.
 - Lambdas defined inside loops late-bind the loop variable (all capture the final value). Use `functools.partial` to bind arguments eagerly:
 ```python
-handlers = [functools.partial(handle, kind) for kind in kinds]   # lambda: handle(kind) captures the last kind
+handlers = [functools.partial(handle, kind) for kind in kinds]  # lambda: handle(kind) captures the last kind
 ```
 
 ## Item 23: Prefer Comprehensions Over `map`/`filter`, Max 2 Clauses (Book Items 40–42)
 ```python
-squares = [x * x for x in xs if x > 0]                 # Clearer than map + filter + lambda
+squares = [x * x for x in xs if x > 0]  # Clearer than map + filter + lambda
 index = {u.id: u for u in users}
 ```
 - If a comprehension needs 3 or more `for`/`if` clauses, write a regular loop or helper function instead.
@@ -119,7 +127,8 @@ def read_records(path: Path) -> Iterator[Record]:
         for row in csv.DictReader(f):
             yield Record.from_row(row)
 
-total = sum(r.amount for r in read_records(path))      # Does not load all records into memory
+
+total = sum(r.amount for r in read_records(path))  # Does not load all records into memory
 ```
 - When callers do not need the entire result materialized at once, yield items instead of accumulating a list. Use generator expressions `(...)`.
 - Compose generators with `yield from`. Avoid `send()` and `throw()`; use a class when stateful bidirectional control is needed (Book Items 46, 47).

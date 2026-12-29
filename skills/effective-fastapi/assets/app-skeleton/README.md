@@ -22,7 +22,7 @@ docker build -t my-api . && docker run --rm -p 8000:8000 --env-file .env my-api
 - If running SQLite in a container, place the DB file on a volume (`DATABASE_URL=sqlite:////data/app.db`, `-v app-data:/data`) and run table creation (`python -m app.db` or migrations) as a separate command. SQLite cannot be shared across multiple replicas.
 
 ## Structure
-```
+```text
 app/
 ├── main.py         # create_app(): wiring only (middleware, exception handlers, routers)
 ├── config.py       # Settings (pydantic-settings) and get_settings / SettingsDep

@@ -69,7 +69,7 @@ Authorization granularity varies by API: user-scoped (own resources only), tenan
 ## 5. Response Headers, CORS, and `Content-Type`
 
 Recommended headers for API responses readable by browsers (OWASP REST Security Cheat Sheet):
-```
+```http
 Cache-Control: no-store
 Content-Security-Policy: frame-ancestors 'none'
 Content-Type: application/json            # must match actual body

@@ -1,0 +1,409 @@
+#!/usr/bin/env python3
+"""Antigravity PostToolUse hook for auto-linting Agent Skills and repo configs.
+
+Reads camelCase protojson hook input from stdin and writes strict protojson to stdout:
+- "{}" when the tool failed, the edited file is not a lint target, or all checks pass.
+- {"overwriteResult": "..."} when one or more linters report violations.
+
+Optional external linters (markdownlint-cli2, textlint, ruff, pyright, agy,
+shellcheck, actionlint) degrade gracefully with a setup hint on stderr when not
+installed. Repo-local binaries under node_modules/.bin and .venv/bin are
+preferred automatically.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import py_compile
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+MAX_OUTPUT_CHARS = 6000
+SUBPROCESS_TIMEOUT_SECS = 15.0
+TOTAL_BUDGET_SECS = 35.0
+
+INSTALL_HINTS: dict[str, str] = {
+    "markdownlint-cli2": "mise install && npm install  (see DEVELOPMENT.md)",
+    "textlint": "mise install && npm install  (see DEVELOPMENT.md)",
+    "ruff": "uv sync  (see DEVELOPMENT.md)",
+    "pyright": "uv sync  (see DEVELOPMENT.md)",
+    "agy": "Install Antigravity CLI and ensure 'agy' is on PATH",
+    "shellcheck": "Install shellcheck via your package manager  (see DEVELOPMENT.md)",
+    "actionlint": "mise install && go install github.com/rhysd/actionlint/cmd/actionlint@latest  (see DEVELOPMENT.md)",
+}
+
+
+def emit(obj: dict[str, object]) -> int:
+    """Emit strict protojson to stdout and return exit code 0."""
+    sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
+    return 0
+
+
+def resolve_binary(binary: str, repo_root: Path) -> str | None:
+    """Resolve a linter binary from repo-local tool dirs, GOPATH/bin, or PATH."""
+    local_candidates: list[Path] = []
+    if binary in {"markdownlint-cli2", "textlint"}:
+        if shutil.which("node") is None:
+            return None
+        local_candidates.append(repo_root / "node_modules" / ".bin" / binary)
+    elif binary in {"ruff", "pyright"}:
+        local_candidates.append(repo_root / ".venv" / "bin" / binary)
+    elif binary == "actionlint":
+        gopath = os.environ.get("GOPATH")
+        if gopath:
+            local_candidates.append(Path(gopath) / "bin" / binary)
+        local_candidates.append(Path.home() / "go" / "bin" / binary)
+
+    for candidate in local_candidates:
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
+
+    return shutil.which(binary)
+
+
+def run_cmd(
+    cmd: list[str],
+    *,
+    cwd: Path,
+    label: str,
+    findings: list[tuple[str, str]],
+    deadline: float,
+) -> None:
+    """Run a command within the remaining time budget and record lint findings."""
+    remaining = deadline - time.monotonic()
+    if remaining <= 0.5:
+        sys.stderr.write(f"[auto-lint] Skipping {label}: total hook time budget exhausted.\n")
+        return
+
+    timeout = min(SUBPROCESS_TIMEOUT_SECS, remaining)
+    try:
+        res = subprocess.run(
+            cmd,
+            cwd=str(cwd),
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired:
+        sys.stderr.write(f"[auto-lint] Timed out running {label} after {timeout:.1f}s.\n")
+        return
+    except OSError as exc:
+        sys.stderr.write(f"[auto-lint] Failed to run {label}: {exc}\n")
+        return
+
+    if res.returncode == 127:
+        sys.stderr.write(f"[auto-lint] Command or interpreter not found while running {label} (exit 127); skipping.\n")
+        return
+
+    if res.returncode != 0:
+        combined = "\n".join(part.strip() for part in (res.stdout, res.stderr) if part.strip())
+        if not combined:
+            combined = f"Exited with status {res.returncode}"
+        findings.append((label, combined))
+
+
+def run_optional_cmd(
+    binary: str,
+    args: list[str],
+    *,
+    cwd: Path,
+    label: str,
+    findings: list[tuple[str, str]],
+    skipped: list[str],
+    deadline: float,
+) -> None:
+    """Run an optional external linter if installed; otherwise log a setup hint."""
+    resolved = resolve_binary(binary, cwd)
+    if resolved is None:
+        if binary not in skipped:
+            skipped.append(binary)
+            hint = INSTALL_HINTS.get(binary, f"Install '{binary}' (see DEVELOPMENT.md)")
+            sys.stderr.write(f"[auto-lint] Optional linter '{binary}' not found; skipping {label}. Setup: {hint}.\n")
+        return
+    run_cmd([resolved, *args], cwd=cwd, label=label, findings=findings, deadline=deadline)
+
+
+def check_py_compile(target: Path, findings: list[tuple[str, str]]) -> None:
+    """Syntax-check a Python file without leaving __pycache__ in the repository."""
+    try:
+        with tempfile.TemporaryDirectory(prefix="agy-auto-lint-") as tmpdir:
+            cfile = str(Path(tmpdir) / "check.pyc")
+            py_compile.compile(str(target), cfile=cfile, doraise=True)
+    except py_compile.PyCompileError as exc:
+        findings.append(("py_compile", str(exc).strip()))
+
+
+def check_python_file(
+    target: Path,
+    *,
+    repo_root: Path,
+    findings: list[tuple[str, str]],
+    skipped: list[str],
+    deadline: float,
+) -> None:
+    """Run built-in py_compile plus optional ruff and pyright checks."""
+    check_py_compile(target, findings)
+    run_optional_cmd(
+        "ruff",
+        ["check", str(target)],
+        cwd=repo_root,
+        label="ruff",
+        findings=findings,
+        skipped=skipped,
+        deadline=deadline,
+    )
+    run_optional_cmd(
+        "pyright",
+        [str(target)],
+        cwd=repo_root,
+        label="pyright",
+        findings=findings,
+        skipped=skipped,
+        deadline=deadline,
+    )
+
+
+def check_json_file(
+    target: Path,
+    *,
+    required_non_empty_keys: tuple[str, ...] = (),
+    findings: list[tuple[str, str]],
+) -> None:
+    """Validate JSON syntax and optional required non-empty top-level keys."""
+    try:
+        data = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        findings.append(("json", f"{target.name}: {exc}"))
+        return
+
+    if required_non_empty_keys:
+        if not isinstance(data, dict):
+            findings.append(("json", f"{target.name}: top-level value must be a JSON object"))
+            return
+        missing = [k for k in required_non_empty_keys if not data.get(k)]
+        if missing:
+            findings.append(("json", f"{target.name}: missing or empty required field(s): {', '.join(missing)}"))
+
+
+def resolve_target(raw_path: str, payload: dict[str, object], repo_root: Path) -> Path | None:
+    """Resolve an edited file path and confirm it is an existing file inside repo_root."""
+    candidate = Path(raw_path)
+    if not candidate.is_absolute():
+        base = payload.get("cwd")
+        base_dir = Path(base) if isinstance(base, str) and base else repo_root
+        candidate = base_dir / candidate
+
+    try:
+        resolved = candidate.resolve()
+    except OSError:
+        return None
+
+    if not resolved.is_file():
+        return None
+
+    try:
+        resolved.relative_to(repo_root)
+    except ValueError:
+        return None
+
+    return resolved
+
+
+def find_skill_dir(rel_parts: tuple[str, ...], repo_root: Path) -> tuple[Path | None, bool]:
+    """Return (skill_dir, is_public_skill) if rel_parts is inside skills/ or .agents/skills/."""
+    if len(rel_parts) >= 3 and rel_parts[0] == "skills":
+        return repo_root / "skills" / rel_parts[1], True
+    if len(rel_parts) >= 4 and rel_parts[0] == ".agents" and rel_parts[1] == "skills":
+        return repo_root / ".agents" / "skills" / rel_parts[2], False
+    return None, False
+
+
+def main() -> int:
+    raw_stdin = sys.stdin.read()
+    if not raw_stdin.strip():
+        return emit({})
+
+    try:
+        payload = json.loads(raw_stdin)
+    except json.JSONDecodeError:
+        return emit({})
+
+    if not isinstance(payload, dict):
+        return emit({})
+
+    # Never overwrite the tool result when the tool call itself failed.
+    if payload.get("error"):
+        return emit({})
+
+    tool_call = payload.get("toolCall")
+    if not isinstance(tool_call, dict):
+        return emit({})
+
+    tool_name = str(tool_call.get("name") or "file edit")
+    args = tool_call.get("args")
+    if not isinstance(args, dict):
+        return emit({})
+
+    raw_path = args.get("Path") or args.get("path")
+    if not isinstance(raw_path, str) or not raw_path.strip():
+        return emit({})
+
+    repo_root = Path(__file__).resolve().parents[2]
+    target = resolve_target(raw_path.strip(), payload, repo_root)
+    if target is None:
+        return emit({})
+
+    rel_path = target.relative_to(repo_root)
+    rel_posix = rel_path.as_posix()
+    rel_parts = rel_path.parts
+    suffix = target.suffix.lower()
+
+    findings: list[tuple[str, str]] = []
+    skipped: list[str] = []
+    deadline = time.monotonic() + TOTAL_BUDGET_SECS
+
+    skill_dir, is_public_skill = find_skill_dir(rel_parts, repo_root)
+
+    if skill_dir is not None:
+        # 1. Built-in / required: check_skill.py
+        checker = repo_root / "skills" / "effective-skills" / "scripts" / "check_skill.py"
+        if checker.is_file():
+            run_cmd(
+                [
+                    sys.executable,
+                    str(checker),
+                    str(skill_dir),
+                    "--target",
+                    "antigravity",
+                    "--min-severity",
+                    "medium",
+                ],
+                cwd=repo_root,
+                label="check_skill.py",
+                findings=findings,
+                deadline=deadline,
+            )
+
+        # 2. File-type specific checks
+        if suffix == ".py":
+            check_python_file(target, repo_root=repo_root, findings=findings, skipped=skipped, deadline=deadline)
+        elif suffix == ".md":
+            run_optional_cmd(
+                "markdownlint-cli2",
+                [str(target)],
+                cwd=repo_root,
+                label="markdownlint-cli2",
+                findings=findings,
+                skipped=skipped,
+                deadline=deadline,
+            )
+            run_optional_cmd(
+                "textlint",
+                [str(target)],
+                cwd=repo_root,
+                label="textlint",
+                findings=findings,
+                skipped=skipped,
+                deadline=deadline,
+            )
+        elif suffix == ".sh":
+            run_optional_cmd(
+                "shellcheck",
+                [str(target)],
+                cwd=repo_root,
+                label="shellcheck",
+                findings=findings,
+                skipped=skipped,
+                deadline=deadline,
+            )
+
+        # 3. Validate plugin manifest/skills when a public SKILL.md changes
+        if is_public_skill and target.name == "SKILL.md":
+            run_optional_cmd(
+                "agy",
+                ["plugin", "validate", "--strict"],
+                cwd=repo_root,
+                label="agy plugin validate --strict",
+                findings=findings,
+                skipped=skipped,
+                deadline=deadline,
+            )
+
+    elif rel_posix == "plugin.json":
+        check_json_file(target, required_non_empty_keys=("name", "version"), findings=findings)
+        run_optional_cmd(
+            "agy",
+            ["plugin", "validate", "--strict"],
+            cwd=repo_root,
+            label="agy plugin validate --strict",
+            findings=findings,
+            skipped=skipped,
+            deadline=deadline,
+        )
+
+    elif rel_posix == ".agents/hooks.json":
+        check_json_file(target, findings=findings)
+
+    elif len(rel_parts) >= 3 and rel_parts[0] == ".agents" and rel_parts[1] == "hooks":
+        if suffix == ".py":
+            check_python_file(target, repo_root=repo_root, findings=findings, skipped=skipped, deadline=deadline)
+        elif suffix == ".sh":
+            run_optional_cmd(
+                "shellcheck",
+                [str(target)],
+                cwd=repo_root,
+                label="shellcheck",
+                findings=findings,
+                skipped=skipped,
+                deadline=deadline,
+            )
+        else:
+            return emit({})
+
+    elif (
+        len(rel_parts) >= 3
+        and rel_parts[0] == ".github"
+        and rel_parts[1] == "workflows"
+        and suffix in {".yml", ".yaml"}
+    ):
+        run_optional_cmd(
+            "actionlint",
+            [str(target)],
+            cwd=repo_root,
+            label="actionlint",
+            findings=findings,
+            skipped=skipped,
+            deadline=deadline,
+        )
+
+    else:
+        # Non-target file: fast skip
+        return emit({})
+
+    if not findings:
+        return emit({})
+
+    sections = [f"Saved {rel_posix} via {tool_name}, but auto-lint reported issues:"]
+    for label, output in findings:
+        sections.append(f"[{label}]\n{output}")
+
+    if skipped:
+        sections.append(
+            f"(Skipped optional linter(s) not installed: {', '.join(skipped)} — see DEVELOPMENT.md for setup.)"
+        )
+
+    sections.append("Please review and fix the reported issues above.")
+    message = "\n\n".join(sections)
+    if len(message) > MAX_OUTPUT_CHARS:
+        message = message[:MAX_OUTPUT_CHARS] + "\n... (output truncated)"
+
+    return emit({"overwriteResult": message})
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
