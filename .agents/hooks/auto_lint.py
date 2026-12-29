@@ -20,10 +20,12 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 MAX_OUTPUT_CHARS = 6000
-SUBPROCESS_TIMEOUT_SECS = 15
+SUBPROCESS_TIMEOUT_SECS = 15.0
+TOTAL_BUDGET_SECS = 35.0
 
 INSTALL_HINTS: dict[str, str] = {
     "markdownlint-cli2": "mise install && npm install  (see DEVELOPMENT.md)",
@@ -46,6 +48,8 @@ def resolve_binary(binary: str, repo_root: Path) -> str | None:
     """Resolve a linter binary from repo-local tool dirs, GOPATH/bin, or PATH."""
     local_candidates: list[Path] = []
     if binary in {"markdownlint-cli2", "textlint"}:
+        if shutil.which("node") is None:
+            return None
         local_candidates.append(repo_root / "node_modules" / ".bin" / binary)
     elif binary in {"ruff", "pyright"}:
         local_candidates.append(repo_root / ".venv" / "bin" / binary)
@@ -68,21 +72,32 @@ def run_cmd(
     cwd: Path,
     label: str,
     findings: list[tuple[str, str]],
+    deadline: float,
 ) -> None:
-    """Run a command and record non-zero output as a lint finding."""
+    """Run a command within the remaining time budget and record lint findings."""
+    remaining = deadline - time.monotonic()
+    if remaining <= 0.5:
+        sys.stderr.write(f"[auto-lint] Skipping {label}: total hook time budget exhausted.\n")
+        return
+
+    timeout = min(SUBPROCESS_TIMEOUT_SECS, remaining)
     try:
         res = subprocess.run(
             cmd,
             cwd=str(cwd),
             capture_output=True,
             text=True,
-            timeout=SUBPROCESS_TIMEOUT_SECS,
+            timeout=timeout,
         )
     except subprocess.TimeoutExpired:
-        sys.stderr.write(f"[auto-lint] Timed out running {label} after {SUBPROCESS_TIMEOUT_SECS}s.\n")
+        sys.stderr.write(f"[auto-lint] Timed out running {label} after {timeout:.1f}s.\n")
         return
     except OSError as exc:
         sys.stderr.write(f"[auto-lint] Failed to run {label}: {exc}\n")
+        return
+
+    if res.returncode == 127:
+        sys.stderr.write(f"[auto-lint] Command or interpreter not found while running {label} (exit 127); skipping.\n")
         return
 
     if res.returncode != 0:
@@ -100,6 +115,7 @@ def run_optional_cmd(
     label: str,
     findings: list[tuple[str, str]],
     skipped: list[str],
+    deadline: float,
 ) -> None:
     """Run an optional external linter if installed; otherwise log a setup hint."""
     resolved = resolve_binary(binary, cwd)
@@ -109,7 +125,7 @@ def run_optional_cmd(
             hint = INSTALL_HINTS.get(binary, f"Install '{binary}' (see DEVELOPMENT.md)")
             sys.stderr.write(f"[auto-lint] Optional linter '{binary}' not found; skipping {label}. Setup: {hint}.\n")
         return
-    run_cmd([resolved, *args], cwd=cwd, label=label, findings=findings)
+    run_cmd([resolved, *args], cwd=cwd, label=label, findings=findings, deadline=deadline)
 
 
 def check_py_compile(target: Path, findings: list[tuple[str, str]]) -> None:
@@ -128,6 +144,7 @@ def check_python_file(
     repo_root: Path,
     findings: list[tuple[str, str]],
     skipped: list[str],
+    deadline: float,
 ) -> None:
     """Run built-in py_compile plus optional ruff and pyright checks."""
     check_py_compile(target, findings)
@@ -138,6 +155,7 @@ def check_python_file(
         label="ruff",
         findings=findings,
         skipped=skipped,
+        deadline=deadline,
     )
     run_optional_cmd(
         "pyright",
@@ -146,6 +164,7 @@ def check_python_file(
         label="pyright",
         findings=findings,
         skipped=skipped,
+        deadline=deadline,
     )
 
 
@@ -246,6 +265,7 @@ def main() -> int:
 
     findings: list[tuple[str, str]] = []
     skipped: list[str] = []
+    deadline = time.monotonic() + TOTAL_BUDGET_SECS
 
     skill_dir, is_public_skill = find_skill_dir(rel_parts, repo_root)
 
@@ -266,11 +286,12 @@ def main() -> int:
                 cwd=repo_root,
                 label="check_skill.py",
                 findings=findings,
+                deadline=deadline,
             )
 
         # 2. File-type specific checks
         if suffix == ".py":
-            check_python_file(target, repo_root=repo_root, findings=findings, skipped=skipped)
+            check_python_file(target, repo_root=repo_root, findings=findings, skipped=skipped, deadline=deadline)
         elif suffix == ".md":
             run_optional_cmd(
                 "markdownlint-cli2",
@@ -279,6 +300,7 @@ def main() -> int:
                 label="markdownlint-cli2",
                 findings=findings,
                 skipped=skipped,
+                deadline=deadline,
             )
             run_optional_cmd(
                 "textlint",
@@ -287,6 +309,7 @@ def main() -> int:
                 label="textlint",
                 findings=findings,
                 skipped=skipped,
+                deadline=deadline,
             )
         elif suffix == ".sh":
             run_optional_cmd(
@@ -296,6 +319,7 @@ def main() -> int:
                 label="shellcheck",
                 findings=findings,
                 skipped=skipped,
+                deadline=deadline,
             )
 
         # 3. Validate plugin manifest/skills when a public SKILL.md changes
@@ -307,6 +331,7 @@ def main() -> int:
                 label="agy plugin validate --strict",
                 findings=findings,
                 skipped=skipped,
+                deadline=deadline,
             )
 
     elif rel_posix == "plugin.json":
@@ -318,6 +343,7 @@ def main() -> int:
             label="agy plugin validate --strict",
             findings=findings,
             skipped=skipped,
+            deadline=deadline,
         )
 
     elif rel_posix == ".agents/hooks.json":
@@ -325,7 +351,7 @@ def main() -> int:
 
     elif len(rel_parts) >= 3 and rel_parts[0] == ".agents" and rel_parts[1] == "hooks":
         if suffix == ".py":
-            check_python_file(target, repo_root=repo_root, findings=findings, skipped=skipped)
+            check_python_file(target, repo_root=repo_root, findings=findings, skipped=skipped, deadline=deadline)
         elif suffix == ".sh":
             run_optional_cmd(
                 "shellcheck",
@@ -334,6 +360,7 @@ def main() -> int:
                 label="shellcheck",
                 findings=findings,
                 skipped=skipped,
+                deadline=deadline,
             )
         else:
             return emit({})
@@ -351,6 +378,7 @@ def main() -> int:
             label="actionlint",
             findings=findings,
             skipped=skipped,
+            deadline=deadline,
         )
 
     else:
