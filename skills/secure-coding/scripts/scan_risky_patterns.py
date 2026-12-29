@@ -20,7 +20,7 @@ import json
 import os
 import re
 import sys
-from dataclasses import dataclass, asdict
+from dataclasses import asdict, dataclass
 
 SEVERITY_ORDER = {"low": 0, "medium": 1, "high": 2}
 
@@ -1189,7 +1189,7 @@ def scan_file(path: str, min_sev: int) -> list[Finding]:
     try:
         if os.path.getsize(path) > MAX_FILE_BYTES:
             return []
-        with open(path, "r", encoding="utf-8", errors="replace") as fh:
+        with open(path, encoding="utf-8", errors="replace") as fh:
             text = fh.read()
     except OSError:
         return []

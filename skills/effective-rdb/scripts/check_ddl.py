@@ -21,7 +21,7 @@ import argparse
 import json
 import re
 import sys
-from dataclasses import dataclass, asdict
+from dataclasses import asdict, dataclass
 
 SEVERITIES = ["low", "medium", "high", "critical"]
 
@@ -329,11 +329,11 @@ class Checker:
         t = rest.lower()
         d = self.dialect
         if d == "postgres":
-            if re.match(r"timestamp\b(?!\s*with\s+time\s+zone)", t) or re.match(
-                r"timestamp\s*\(\d\)\s*(?!with\s+time\s+zone)", t
-            ):
-                if not re.match(r"timestamptz", t):
-                    self.add("TYPE001", file, line, table, item)
+            if (
+                re.match(r"timestamp\b(?!\s*with\s+time\s+zone)", t)
+                or re.match(r"timestamp\s*\(\d\)\s*(?!with\s+time\s+zone)", t)
+            ) and not re.match(r"timestamptz", t):
+                self.add("TYPE001", file, line, table, item)
             if re.match(r"timestamptz\s*\(\s*\d\s*\)|timestamp\s*\(\s*\d\s*\)", t):
                 self.add("TYPE011", file, line, table, item)
             if re.match(r"money\b", t):
@@ -392,7 +392,7 @@ class Checker:
             m = re.fullmatch(r"([a-z_]+?)_?(\d)", col)
             if m:
                 numbered.setdefault(m.group(1), []).append(col)
-        for base, cs in numbered.items():
+        for cs in numbered.values():
             if len(cs) >= 2:
                 self.add("ANTI002", file, cols[cs[0]][1], table, ", ".join(cs))
         names = set(cols)
@@ -539,10 +539,7 @@ class Checker:
     def indexed(self, table, info, cols):
         n = len(cols)
         cands = [info["pk_lead"]] + info["uniques"] + [c for t, c in self.indexes if t == table]
-        for idx in cands:
-            if idx and set(idx[:n]) == set(cols):
-                return True
-        return False
+        return any(idx and set(idx[:n]) == set(cols) for idx in cands)
 
 
 def line_mapper(text, base):

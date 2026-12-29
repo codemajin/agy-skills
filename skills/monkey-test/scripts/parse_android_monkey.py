@@ -5,7 +5,10 @@ Usage: python3 parse_android_monkey.py monkey.log [--logcat logcat.txt]
 Exit code: 0 = no crash/ANR found, 1 = crash/ANR found, 2 = file error.
 """
 
-import argparse, json, re, sys
+import argparse
+import json
+import re
+import sys
 from pathlib import Path
 
 
@@ -33,12 +36,12 @@ def parse_monkey(text):
     events = []
     i = 0
     while i < len(lines):
-        l = lines[i]
-        if l.startswith(":Sending") or l.startswith("    // Rejecting") or l.startswith(":Switch"):
-            events.append(l.strip())
+        line = lines[i]
+        if line.startswith(":Sending") or line.startswith("    // Rejecting") or line.startswith(":Switch"):
+            events.append(line.strip())
             events = events[-15:]
-        if l.startswith("// CRASH:"):
-            block = [l]
+        if line.startswith("// CRASH:"):
+            block = [line]
             j = i + 1
             while j < len(lines) and lines[j].startswith("//") and not lines[j].startswith("// CRASH:"):
                 block.append(lines[j])
@@ -48,7 +51,7 @@ def parse_monkey(text):
             frame = next((b[2:].strip() for b in block if "\tat " in b), "")
             res["crashes"].append(
                 {
-                    "header": l,
+                    "header": line,
                     "short_msg": short,
                     "long_msg": long_,
                     "top_frame": frame.strip(),
@@ -59,10 +62,10 @@ def parse_monkey(text):
             res["last_events_before_failure"] = list(events)
             i = j
             continue
-        if l.startswith("// NOT RESPONDING:"):
+        if line.startswith("// NOT RESPONDING:"):
             block = lines[i : i + 30]
             reason = next((b for b in block if b.startswith("Reason:") or "Reason:" in b), "")
-            res["anrs"].append({"header": l, "reason": reason.strip(), "signature": f"anr|{norm(l)}"})
+            res["anrs"].append({"header": line, "reason": reason.strip(), "signature": f"anr|{norm(line)}"})
             res["last_events_before_failure"] = list(events)
         i += 1
     return res
@@ -71,12 +74,12 @@ def parse_monkey(text):
 def parse_logcat(text):
     out = {"fatal_exceptions": [], "anr_in": [], "native_crashes": 0}
     lines = text.splitlines()
-    for i, l in enumerate(lines):
-        if "FATAL EXCEPTION" in l:
+    for i, line in enumerate(lines):
+        if "FATAL EXCEPTION" in line:
             out["fatal_exceptions"].append("\n".join(lines[i : i + 12]))
-        elif "ANR in" in l:
-            out["anr_in"].append(l.strip())
-        elif "*** *** *** *** ***" in l:
+        elif "ANR in" in line:
+            out["anr_in"].append(line.strip())
+        elif "*** *** *** *** ***" in line:
             out["native_crashes"] += 1
     return out
 

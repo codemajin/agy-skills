@@ -27,7 +27,7 @@ import json
 import os
 import re
 import sys
-from dataclasses import dataclass, asdict
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 SEVERITIES = ["low", "medium", "high", "critical"]
@@ -158,14 +158,17 @@ def detect_ts_version(root: Path) -> str | None:
                 p = json.loads(pkg.read_text())
                 deps = {**(p.get("dependencies") or {}), **(p.get("devDependencies") or {})}
                 native, ts = deps.get("@typescript/native"), deps.get("typescript")
-                clean = lambda v: re.sub(r"^npm:(@typescript/typescript6|typescript)@", "", str(v)) if v else None  # noqa: E731
+
+                def clean(v):
+                    return re.sub(r"^npm:(@typescript/typescript6|typescript)@", "", str(v)) if v else None
+
                 if native or ts:
                     return (
                         f"{clean(native)} (tsc) / {clean(ts)} (typescript API)"
                         if native and ts
                         else clean(native or ts)
                     )
-            except Exception:
+            except OSError, ValueError:
                 pass
         if d.parent == d:
             return None

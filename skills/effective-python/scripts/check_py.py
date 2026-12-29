@@ -529,16 +529,21 @@ class Checker(ast.NodeVisitor):
             mode_kw = kw(node, "mode")
             mode = node.args[1] if len(node.args) > 1 else (mode_kw.value if mode_kw else None)
             binary = isinstance(mode, ast.Constant) and isinstance(mode.value, str) and "b" in mode.value
-            if not binary and kw(node, "encoding") is None and not has_kwargs_splat(node) and len(node.args) < 4:
-                if self.target < (3, 15):
-                    self.add(
-                        "PY008",
-                        "low",
-                        "Item 11",
-                        node,
-                        "open() without `encoding` is locale-dependent in Python 3.14 and earlier (mojibake on Windows)",
-                        'Specify encoding="utf-8"',
-                    )
+            if (
+                not binary
+                and kw(node, "encoding") is None
+                and not has_kwargs_splat(node)
+                and len(node.args) < 4
+                and self.target < (3, 15)
+            ):
+                self.add(
+                    "PY008",
+                    "low",
+                    "Item 11",
+                    node,
+                    "open() without `encoding` is locale-dependent in Python 3.14 and earlier (mojibake on Windows)",
+                    'Specify encoding="utf-8"',
+                )
         # --- security
         if name in {
             "pickle.load",
@@ -643,16 +648,15 @@ class Checker(ast.NodeVisitor):
                 f"{name}() has no timeout (can hang indefinitely if the peer does not respond)",
                 "Always pass a timeout, e.g. timeout=(3.05, 27)",
             )
-        if (is_requests or name.startswith(("httpx.", "aiohttp."))) and self.in_async():
-            if is_requests:
-                self.add(
-                    "PY041",
-                    "high",
-                    "Item 52",
-                    node,
-                    f"{name}() blocks the event loop inside an async function",
-                    "Use httpx.AsyncClient / aiohttp, or wrap with await asyncio.to_thread(...)",
-                )
+        if is_requests and self.in_async():
+            self.add(
+                "PY041",
+                "high",
+                "Item 52",
+                node,
+                f"{name}() blocks the event loop inside an async function",
+                "Use httpx.AsyncClient / aiohttp, or wrap with await asyncio.to_thread(...)",
+            )
         if is_urlopen and self.in_async():
             self.add(
                 "PY041",
@@ -713,23 +717,25 @@ class Checker(ast.NodeVisitor):
                     f"Using `random` to generate secret value ({ctx or parent_target}); output is predictable",
                     "Use secrets.token_urlsafe(32) / secrets.choice",
                 )
-        if name in {"hashlib.md5", "hashlib.sha1"} or (
-            name == "hashlib.new"
-            and node.args
-            and isinstance(node.args[0], ast.Constant)
-            and str(node.args[0].value).lower() in {"md5", "sha1"}
-        ):
-            if kw(node, "usedforsecurity") is None:
-                ctx = self.func_name()
-                sev = "high" if SECRET_NAME.search(ctx) or "password" in ctx.lower() else "medium"
-                self.add(
-                    "PY029",
-                    sev,
-                    "Item 67",
-                    node,
-                    f"{name}() is not collision-resistant and unsuitable for security",
-                    "Pass usedforsecurity=False for checksums; use scrypt/argon2 for passwords, hmac+sha256 for MACs",
-                )
+        if (
+            name in {"hashlib.md5", "hashlib.sha1"}
+            or (
+                name == "hashlib.new"
+                and node.args
+                and isinstance(node.args[0], ast.Constant)
+                and str(node.args[0].value).lower() in {"md5", "sha1"}
+            )
+        ) and kw(node, "usedforsecurity") is None:
+            ctx = self.func_name()
+            sev = "high" if SECRET_NAME.search(ctx) or "password" in ctx.lower() else "medium"
+            self.add(
+                "PY029",
+                sev,
+                "Item 67",
+                node,
+                f"{name}() is not collision-resistant and unsuitable for security",
+                "Pass usedforsecurity=False for checksums; use scrypt/argon2 for passwords, hmac+sha256 for MACs",
+            )
         if name in {"hashlib.sha256", "hashlib.sha512"} and "passw" in self.func_name().lower():
             self.add(
                 "PY029",
@@ -752,16 +758,16 @@ class Checker(ast.NodeVisitor):
             attr in {"execute", "executemany", "executescript", "raw", "text"}
             and node.args
             and is_str_build(node.args[0])
+            and (SQL_START.search(literal_text(node.args[0])) or attr in {"execute", "executemany", "executescript"})
         ):
-            if SQL_START.search(literal_text(node.args[0])) or attr in {"execute", "executemany", "executescript"}:
-                self.add(
-                    "PY031",
-                    "high",
-                    "Item 68",
-                    node,
-                    "SQL query built with f-string / % / format / + (SQL injection risk)",
-                    'Use parameterized queries: cur.execute("... WHERE id = ?", (uid,))',
-                )
+            self.add(
+                "PY031",
+                "high",
+                "Item 68",
+                node,
+                "SQL query built with f-string / % / format / + (SQL injection risk)",
+                'Use parameterized queries: cur.execute("... WHERE id = ?", (uid,))',
+            )
         # --- concurrency
         if name == "time.sleep" and self.in_async():
             self.add(

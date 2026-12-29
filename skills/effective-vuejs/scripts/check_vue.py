@@ -75,8 +75,10 @@ class Checker:
         m = re.search(r"(\d+)(?:\.(\d+|x))?(?:\.(\d+|x))?", spec)
         if not m:
             return None
-        parts = [m.group(1), m.group(2) or "0", m.group(3) or "0"]
-        return tuple(int(p) if p.isdigit() else 0 for p in parts)
+        p0 = int(m.group(1))
+        p1 = int(m.group(2)) if m.group(2) and m.group(2).isdigit() else 0
+        p2 = int(m.group(3)) if m.group(3) and m.group(3).isdigit() else 0
+        return (p0, p1, p2)
 
     # ---------- package.json ----------
     def check_package(self):
@@ -85,13 +87,13 @@ class Checker:
             return
         try:
             with open(path, encoding="utf-8") as f:
-                pkg = json.load(f)
+                text = f.read()
+            pkg = json.loads(text)
         except (OSError, json.JSONDecodeError) as e:
-            raise SystemExit(f"Failed to read package.json: {e}")
+            raise SystemExit(f"Failed to read package.json: {e}") from e
         deps = {}
         for k in ("dependencies", "devDependencies", "peerDependencies"):
             deps.update(pkg.get(k) or {})
-        text = open(path, encoding="utf-8").read()
 
         def line_for(name):
             i = text.find(f'"{name}"')
@@ -100,7 +102,7 @@ class Checker:
         if "nuxt" in deps:
             self.is_nuxt = True
             v = self.major_minor_patch(deps["nuxt"])
-            if v and v != ("latest",):
+            if v and len(v) == 3:
                 if v[0] < 4:
                     self.add(
                         "VUE001",
@@ -130,7 +132,7 @@ class Checker:
                     )
         if "vue" in deps:
             v = self.major_minor_patch(deps["vue"])
-            if v and v != ("latest",) and (v[0] < 3 or (v[0] == 3 and v[1] < 5)):
+            if v and len(v) == 3 and (v[0] < 3 or (v[0] == 3 and v[1] < 5)):
                 self.add(
                     "VUE004",
                     "medium",
@@ -142,7 +144,7 @@ class Checker:
         ts = deps.get("typescript")
         if ts and ("vue-tsc" in deps or self.is_nuxt):
             v = self.major_minor_patch(ts)
-            if not ts.startswith("npm:@typescript/typescript6") and v and (v == ("latest",) or v[0] >= 7):
+            if not ts.startswith("npm:@typescript/typescript6") and v and (len(v) == 1 or v[0] >= 7):
                 self.add(
                     "VUE002",
                     "high",
@@ -164,7 +166,7 @@ class Checker:
         if "@pinia/nuxt" in deps and "pinia" in deps:
             pn = self.major_minor_patch(deps["@pinia/nuxt"])
             p = self.major_minor_patch(deps["pinia"])
-            if pn and p and pn != ("latest",) and p != ("latest",) and pn[0] >= 1 and p < (4, 1, 0):
+            if pn and p and len(pn) == 3 and len(p) == 3 and pn[0] >= 1 and p < (4, 1, 0):
                 self.add(
                     "VUE005",
                     "medium",
@@ -181,7 +183,8 @@ class Checker:
             if not os.path.isfile(path):
                 continue
             self.is_nuxt = True
-            text = open(path, encoding="utf-8").read()
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
             m = re.search(r"runtimeConfig\s*:\s*\{", text)
             if m:
                 block = self._brace_block(text, m.end() - 1)
@@ -259,7 +262,8 @@ class Checker:
     def check_sources(self):
         for path in self.iter_files():
             try:
-                text = open(path, encoding="utf-8").read()
+                with open(path, encoding="utf-8") as f:
+                    text = f.read()
             except OSError, UnicodeDecodeError:
                 continue
             self.files_scanned += 1
@@ -564,10 +568,11 @@ class Checker:
 
 
 def main(argv=None):
+    doc = __doc__ or ""
     ap = argparse.ArgumentParser(
-        description=__doc__.split("\n")[0],
+        description=doc.split("\n")[0],
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog=__doc__.split("\n", 2)[2],
+        epilog=doc.split("\n", 2)[2],
     )
     ap.add_argument("target", help="Project directory (containing package.json / nuxt.config)")
     ap.add_argument("--format", choices=["text", "json"], default="text")

@@ -149,8 +149,10 @@ def parse_version(spec: str | None):
     m = re.search(r"(\d+)(?:\.(\d+|x))?(?:\.(\d+|x))?", spec)
     if not m:
         return None
-    parts = [m.group(1), m.group(2) or "0", m.group(3) or "0"]
-    return tuple(int(p) if p.isdigit() else 0 for p in parts)
+    p0 = int(m.group(1))
+    p1 = int(m.group(2)) if m.group(2) and m.group(2).isdigit() else 0
+    p2 = int(m.group(3)) if m.group(3) and m.group(3).isdigit() else 0
+    return (p0, p1, p2)
 
 
 class Checker:
@@ -162,6 +164,7 @@ class Checker:
         self.files_scanned = 0
         self.is_next = False
         self.next_ver = None
+        self._ts_major: int | None = None
         self.cache_components = False
         self.uses_use_cache = []  # (path, line)
         self.uses_unstable_cache = []
@@ -191,7 +194,8 @@ class Checker:
         lock = os.path.join(self.root, "package-lock.json")
         if os.path.isfile(lock):
             try:
-                data = json.load(open(lock, encoding="utf-8"))
+                with open(lock, encoding="utf-8") as f:
+                    data = json.load(f)
                 for name in ("next", "react", "react-dom", "typescript"):
                     v = data.get("packages", {}).get(f"node_modules/{name}", {}).get("version")
                     if v:
@@ -205,7 +209,8 @@ class Checker:
         if not os.path.isfile(path):
             return
         try:
-            text = open(path, encoding="utf-8").read()
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
             pkg = json.loads(text)
         except (OSError, ValueError) as e:
             self.add("package-json-invalid", "medium", 1, path, 1, f"Unable to read package.json: {e}")
@@ -232,7 +237,7 @@ class Checker:
             self.is_next = True
             v, shown = ver("next")
             self.next_ver = v
-            if v and v != ("latest",):
+            if v and len(v) == 3:
                 major = v[0]
                 if major <= 14:
                     self.add(
@@ -257,7 +262,7 @@ class Checker:
             if name not in deps:
                 continue
             v, shown = ver(name)
-            if not v or v == ("latest",):
+            if not v or len(v) != 3:
                 continue
             if v[0] < 19:
                 self.add(
@@ -268,8 +273,8 @@ class Checker:
                     line_for(name),
                     f"{name} {shown} is 18 or older. React 19 patterns (ref as prop, Actions, etc.) are unavailable. Consider upgrading to 19",
                 )
-            elif v[:2] in REACT_PATCHED and v < REACT_PATCHED[v[:2]]:
-                need = ".".join(map(str, REACT_PATCHED[v[:2]]))
+            elif (v[0], v[1]) in REACT_PATCHED and v < REACT_PATCHED[(v[0], v[1])]:
+                need = ".".join(map(str, REACT_PATCHED[(v[0], v[1])]))
                 sev = "critical" if self.is_next or any(k.startswith("react-server-dom") for k in deps) else "low"
                 self.add(
                     "react-vulnerable",
@@ -287,7 +292,7 @@ class Checker:
                 )
                 self.add("next-lint-removed", sev, 67, path, line_for(sname), msg)
         ts, _ = ver("typescript") if "typescript" in deps else (None, None)
-        self._ts_major = ts[0] if ts and ts != ("latest",) else None
+        self._ts_major = ts[0] if ts and len(ts) == 3 else None
 
     # ---------- next.config ----------
     def check_next_config(self):
@@ -296,7 +301,8 @@ class Checker:
             if not os.path.isfile(path):
                 continue
             self.is_next = True
-            text = strip_comments(open(path, encoding="utf-8", errors="replace").read())
+            with open(path, encoding="utf-8", errors="replace") as f:
+                text = strip_comments(f.read())
             if re.search(r"\bcacheComponents\s*:\s*true", text):
                 self.cache_components = True
             for m in re.finditer(r"\b(serverRuntimeConfig|publicRuntimeConfig)\b", text):
@@ -338,7 +344,7 @@ class Checker:
                     f"images.{m.group(1)} is enabled. Confirm it is necessary with full awareness of SSRF / SVG parser risks",
                 )
             m = re.search(r"\buseTypeScriptCli\s*:\s*false", text)
-            if m and getattr(self, "_ts_major", None) and self._ts_major >= 7:
+            if m and self._ts_major is not None and self._ts_major >= 7:
                 self.add(
                     "ts7-api-checker",
                     "high",
@@ -357,10 +363,11 @@ class Checker:
             path = os.path.join(self.root, name)
             if not os.path.isfile(path):
                 continue
-            for i, line in enumerate(open(path, encoding="utf-8", errors="replace"), 1):
-                m = re.match(r"\s*(NEXT_PUBLIC_[A-Z0-9_]+)\s*=", line)
-                if m:
-                    self._secret_name(m.group(1), path, i)
+            with open(path, encoding="utf-8", errors="replace") as f:
+                for i, line in enumerate(f, 1):
+                    m = re.match(r"\s*(NEXT_PUBLIC_[A-Z0-9_]+)\s*=", line)
+                    if m:
+                        self._secret_name(m.group(1), path, i)
 
     def _secret_name(self, var, path, line):
         rest = var[len("NEXT_PUBLIC_") :]
@@ -404,7 +411,8 @@ class Checker:
             for mw in ("middleware.ts", "middleware.js"):
                 path = os.path.join(self.root, base, mw)
                 if os.path.isfile(path):
-                    body = open(path, encoding="utf-8", errors="replace").read()
+                    with open(path, encoding="utf-8", errors="replace") as f:
+                        body = f.read()
                     edge = re.search(r"@vercel/edge|edge-config|runtime\s*:\s*['\"]edge|\bgeo\b|\bEdgeRuntime\b", body)
                     sev, msg = self.v16(
                         "medium",
@@ -418,17 +426,19 @@ class Checker:
             for app in app_dirs:
                 for dirpath, dirnames, filenames in os.walk(app):
                     dirnames[:] = [d for d in dirnames if d not in self.excludes]
-                    if os.path.basename(dirpath).startswith("@"):
-                        if not any(re.match(r"default\.(tsx|jsx|ts|js)$", f) for f in filenames):
-                            sev, msg = self.v16(
-                                "high", "Parallel route slot is missing default.js (fails next build in Next 16)"
-                            )
-                            self.add("slot-default-missing", sev, 3, dirpath, 1, msg)
+                    if os.path.basename(dirpath).startswith("@") and not any(
+                        re.match(r"default\.(tsx|jsx|ts|js)$", f) for f in filenames
+                    ):
+                        sev, msg = self.v16(
+                            "high", "Parallel route slot is missing default.js (fails next build in Next 16)"
+                        )
+                        self.add("slot-default-missing", sev, 3, dirpath, 1, msg)
 
     def check_sources(self):
         for path in self.iter_files():
             try:
-                raw = open(path, encoding="utf-8", errors="replace").read()
+                with open(path, encoding="utf-8", errors="replace") as f:
+                    raw = f.read()
             except OSError:
                 continue
             self.files_scanned += 1
@@ -785,10 +795,11 @@ class Checker:
 
 
 def main(argv=None):
+    doc = __doc__ or ""
     ap = argparse.ArgumentParser(
-        description=__doc__.split("\n")[0],
+        description=doc.split("\n")[0],
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog=__doc__.split("\n", 2)[2],
+        epilog=doc.split("\n", 2)[2],
     )
     ap.add_argument("target", help="Project directory (where package.json lives)")
     ap.add_argument("--format", choices=["text", "json"], default="text")
@@ -808,7 +819,7 @@ def main(argv=None):
     checker = Checker(root, DEFAULT_EXCLUDES | set(args.exclude), args.max_files)
     try:
         findings = checker.run()
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         print(f"error: failed during scan: {e}", file=sys.stderr)
         return 2
     min_i = SEVERITIES.index(args.min_severity)

@@ -25,6 +25,7 @@ import ast
 import json
 import re
 import sys
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -361,8 +362,8 @@ class Checker(ast.NodeVisitor):
     def _check_defaults(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
         defaults = list(node.args.defaults) + [d for d in node.args.kw_defaults if d is not None]
         positional = node.args.posonlyargs + node.args.args
-        pairs = list(zip(positional[len(positional) - len(node.args.defaults) :], node.args.defaults))
-        pairs += [(a, d) for a, d in zip(node.args.kwonlyargs, node.args.kw_defaults) if d is not None]
+        pairs = list(zip(positional[len(positional) - len(node.args.defaults) :], node.args.defaults, strict=True))
+        pairs += [(a, d) for a, d in zip(node.args.kwonlyargs, node.args.kw_defaults, strict=True) if d is not None]
         for arg, d in pairs:
             if isinstance(d, ast.Call) and arg.annotation is not None:
                 self.depends_target[d] = arg.annotation
@@ -513,7 +514,7 @@ class Checker(ast.NodeVisitor):
             self._check_secret(node, [node.target], node.value)
         self.generic_visit(node)
 
-    def _check_secret(self, node: ast.AST, targets: list[ast.AST], value: ast.AST) -> None:
+    def _check_secret(self, node: ast.AST, targets: Sequence[ast.AST], value: ast.AST) -> None:
         if self.is_test:
             return
         if not (isinstance(value, ast.Constant) and isinstance(value.value, str) and len(value.value) >= 8):

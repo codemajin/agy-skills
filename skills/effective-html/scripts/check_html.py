@@ -31,7 +31,7 @@ import hashlib
 import json
 import re
 import sys
-from dataclasses import dataclass, asdict
+from dataclasses import asdict, dataclass
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -186,8 +186,8 @@ class Checker(HTMLParser):
         return self.getpos()[0]
 
     # ---- parser callbacks ----
-    def handle_starttag(self, tag, attrs_list):
-        a = {k.lower(): (v if v is not None else "") for k, v in attrs_list}
+    def handle_starttag(self, tag, attrs):
+        a = {k.lower(): (v if v is not None else "") for k, v in attrs}
         ln = self.line
         self._common_attr_checks(tag, a, ln)
 
@@ -202,11 +202,10 @@ class Checker(HTMLParser):
             if "onunload" in a:
                 self.add("PERF005", ln, "<body onunload>")
 
-        if self.in_head and tag not in ("head",):
-            if not self.head_first_tag_seen:
-                self.head_first_tag_seen = True
-                if tag == "meta" and "charset" in a:
-                    self.charset_ok = True
+        if self.in_head and tag not in ("head",) and not self.head_first_tag_seen:
+            self.head_first_tag_seen = True
+            if tag == "meta" and "charset" in a:
+                self.charset_ok = True
 
         handler = getattr(self, f"_start_{tag}", None)
         if handler:
@@ -368,13 +367,14 @@ class Checker(HTMLParser):
 
     def _end_script(self, body: str):
         info = self.in_script
+        if info is None:
+            return
         a = info["attrs"]
         typ = a.get("type", "").lower()
-        if not a.get("src") and body.strip() and typ not in DATA_SCRIPT_TYPES:
-            if "nonce" not in a:
-                self.pending_inline.append(
-                    (info["line"], (typ or "classic") + ": " + body.strip()[:50].replace("\n", " "), body)
-                )
+        if not a.get("src") and body.strip() and typ not in DATA_SCRIPT_TYPES and "nonce" not in a:
+            self.pending_inline.append(
+                (info["line"], (typ or "classic") + ": " + body.strip()[:50].replace("\n", " "), body)
+            )
         if not a.get("src") and typ not in DATA_SCRIPT_TYPES and typ != "speculationrules":
             m = re.search(r"\.(innerHTML|outerHTML)\s*\+?=|\.insertAdjacentHTML\s*\(|document\.write(ln)?\s*\(", body)
             if m:
@@ -420,9 +420,8 @@ class Checker(HTMLParser):
         typ = a.get("type", "text").lower()
         if typ not in LABELABLE_SKIP_TYPES:
             self.controls.append((ln, "input", a, self.label_depth > 0))
-        if typ in ("submit", "button", "reset") and not (a.get("value") or a.get("aria-label")):
-            if typ == "button":
-                self.add("A11Y009", ln, "<input type=button> has no value")
+        if typ == "button" and not (a.get("value") or a.get("aria-label")):
+            self.add("A11Y009", ln, "<input type=button> has no value")
         if typ == "image" and "alt" not in a:
             self.add("A11Y001", ln, "<input type=image>")
         if typ == "password":

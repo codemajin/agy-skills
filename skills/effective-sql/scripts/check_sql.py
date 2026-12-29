@@ -22,7 +22,7 @@ import json
 import os
 import re
 import sys
-from dataclasses import dataclass, asdict
+from dataclasses import asdict, dataclass
 
 SEVERITIES = ["info", "low", "medium", "high", "critical"]
 
@@ -312,7 +312,6 @@ CLAUSE_END = re.compile(
 def check_statement(code: str, masked: str, s: int, e: int, add, ctx: dict, structural: bool = True):
     """Inspect a single statement slice [s, e) of code/masked and report via add(rule, pos)."""
     seg = masked[s:e]
-    up = seg.upper()
 
     # SQL001 = NULL
     for m in re.finditer(r"(<>|!=)\s*NULL\b", seg, re.I):

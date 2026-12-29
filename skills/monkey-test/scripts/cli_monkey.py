@@ -97,7 +97,7 @@ class Gen:
             p = r.random()
             if p < 0.8:
                 return str(r.choice(typ))
-            return r.choice(STR_EDGES + [str(typ[0]).upper(), str(typ[0]) + "x"])
+            return r.choice([*STR_EDGES, str(typ[0]).upper(), str(typ[0]) + "x"])
         t = typ.rstrip("?")
         p = r.random()
         if t == "int":
@@ -142,11 +142,11 @@ class Gen:
         kinds = ["int", "float", "str", "bool", "null"] + (["list", "dict"] if depth < 3 else [])
         k = r.choice(kinds)
         if k == "int":
-            return r.choice(INT_EDGES + [r.randint(-100, 100)])
+            return r.choice([*INT_EDGES, r.randint(-100, 100)])
         if k == "float":
             return r.uniform(-1e9, 1e9)
         if k == "str":
-            return r.choice(STR_EDGES[:12] + [self.rand_text(16)])
+            return r.choice([*STR_EDGES[:12], self.rand_text(16)])
         if k == "bool":
             return r.random() < 0.5
         if k == "null":
@@ -217,13 +217,17 @@ def signature(kind: str, out: str, err: str) -> str:
     """Coarse bucket: kind + exception type + top user frame. Messages differ too much to key on."""
     text = err + "\n" + out
     if "Traceback (most recent call last)" in text:
-        lines = [l for l in text.splitlines() if l.strip()]
-        frames = [l.strip() for l in lines if l.strip().startswith("File ") and not l.strip().startswith('File "<')]
+        lines = [line for line in text.splitlines() if line.strip()]
+        frames = [
+            line.strip()
+            for line in lines
+            if line.strip().startswith("File ") and not line.strip().startswith('File "<')
+        ]
         exc = next(
             (
-                l
-                for l in reversed(lines)
-                if re.match(r"^[\w.]+(Error|Exception|Exit|Interrupt|Warning)\b", l) or re.match(r"^[\w.]+: ", l)
+                line
+                for line in reversed(lines)
+                if re.match(r"^[\w.]+(Error|Exception|Exit|Interrupt|Warning)\b", line) or re.match(r"^[\w.]+: ", line)
             ),
             lines[-1] if lines else "",
         )
@@ -232,12 +236,12 @@ def signature(kind: str, out: str, err: str) -> str:
     m = re.search(r"panic: .*", text)
     if m:
         return f"{kind}|{normalize(m.group(0))[:80]}"
-    last = next((l for l in reversed(err.splitlines()) if l.strip()), "")
+    last = next((line for line in reversed(err.splitlines()) if line.strip()), "")
     return f"{kind}|{normalize(last)[:80]}"
 
 
 def first_error_line(err: str) -> str:
-    lines = [l for l in err.splitlines() if l.strip()]
+    lines = [line for line in err.splitlines() if line.strip()]
     return lines[-1][:300] if lines else ""
 
 
@@ -263,11 +267,11 @@ def run_case(cfg, case, workdir: Path, patterns, ignore):
         out = (e.stdout or b"").decode("utf-8", "replace")
         err = (e.stderr or b"").decode("utf-8", "replace")
     except FileNotFoundError as e:
-        raise SystemExit(f"command not found: {e}")
+        raise SystemExit(f"command not found: {e}") from e
     dt = round(time.time() - t0, 3)
     ok_codes = cfg.get("ok_exit_codes", [0])
     kind = None
-    if timed_out:
+    if timed_out or rc is None:
         kind = "hang"
     elif rc < 0:
         kind = f"signal:{signal.Signals(-rc).name if -rc in signal.Signals._value2member_map_ else -rc}"
@@ -497,8 +501,9 @@ def main():
 
     try:
         cfg = json.loads(Path(a.config).read_text(encoding="utf-8"))
-        assert isinstance(cfg.get("command"), list) and cfg["command"], "config.command must be a non-empty list"
-    except Exception as e:  # noqa: BLE001
+        if not (isinstance(cfg.get("command"), list) and cfg["command"]):
+            raise ValueError("config.command must be a non-empty list")
+    except Exception as e:
         eprint(f"config error: {e}")
         return 2
     patterns = cfg.get("error_patterns", DEFAULT_ERROR_PATTERNS)
