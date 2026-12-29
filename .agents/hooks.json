@@ -1,0 +1,16 @@
+{
+  "skill-auto-lint": {
+    "PostToolUse": [
+      {
+        "matcher": "write_file|edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ./hooks/auto_lint.py",
+            "timeout": 20
+          }
+        ]
+      }
+    ]
+  }
+}

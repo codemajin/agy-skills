@@ -1,0 +1,8 @@
+{
+  "rules": {
+    "common-misspellings": true,
+    "write-good": {
+      "passive": false
+    }
+  }
+}

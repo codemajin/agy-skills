@@ -1,0 +1,24 @@
+// Markdown linter configuration for markdownlint-cli2
+// Tuned for Agent Skills (SKILL.md, references/*.md) to avoid false positives on
+// YAML frontmatter, wide Markdown tables, fenced code blocks, and repeated subheadings.
+{
+  "config": {
+    "default": true,
+    // Allow long lines (wide tables, long URLs, code blocks, unwrapped prose)
+    "MD013": false,
+    // Allow duplicate headings under different parent sections (e.g., repeated Example/Checklist)
+    "MD024": {
+      "siblings_only": true
+    },
+    // Allow inline HTML when needed in callouts or tables
+    "MD033": false,
+    // Do not require first line to be a top-level heading (SKILL.md starts with YAML frontmatter)
+    "MD041": false
+  },
+  "ignores": [
+    "node_modules/**",
+    ".venv/**",
+    "issues/**",
+    "research/**"
+  ]
+}
