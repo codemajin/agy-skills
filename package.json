@@ -11,7 +11,7 @@
     "lint:text": "textlint \"skills/**/*.md\""
   },
   "devDependencies": {
-    "markdownlint-cli2": "^0.20.0",
+    "markdownlint-cli2": "^0.25.0",
     "textlint": "^16.0.0",
     "textlint-rule-common-misspellings": "^1.0.1",
     "textlint-rule-write-good": "^2.0.0"
