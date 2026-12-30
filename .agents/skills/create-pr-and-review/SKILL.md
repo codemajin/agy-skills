@@ -87,7 +87,9 @@ Read detailed diffs (`git diff "$BASE...HEAD"`) as needed to draft:
 
 Creating a GitHub PR or posting a review comment is an external side effect. Require explicit user confirmation before executing.
 
-- **Non-interactive / subagent runs**: If user confirmation is unavailable, return the drafted title, target base/head, Draft/Ready recommendation, and full PR body, then stop without calling `gh pr create`.
+- **Non-interactive / subagent runs**: If user confirmation is unavailable:
+  - **Create Path**: Return the drafted title, target base/head, Draft/Ready recommendation, and full PR body, then stop without calling `gh pr create`.
+  - **Reuse Path**: Unless the caller explicitly requested posting a review, fall back to `dry-run` (or stop without posting) rather than invoking `pr-skill-reviewer` in `post` mode.
 
 #### Create Path (No Existing Open PR)
 
@@ -98,9 +100,9 @@ Creating a GitHub PR or posting a review comment is an external side effect. Req
    - **Review mode**: `post` or `dry-run` (and scope)
    - **Body**: Full drafted Markdown body
 2. Ask the user to confirm via `ask_question` (or direct confirmation). If Draft vs. Ready was not specified earlier, include options to create as Ready, create as Draft, or cancel/edit.
-3. Only after approval, create the PR:
+3. Only after approval, create the PR (single-quote `--title` or safely escape shell metacharacters so backticks or `$` in a title are not expanded):
    ```bash
-   gh pr create --base <base> --head <branch> --title "<title>" [--draft] --body-file - <<'EOF'
+   gh pr create --base <base> --head <branch> --title '<title>' [--draft] --body-file - <<'EOF'
    <pr_body>
    EOF
    ```
