@@ -14,8 +14,8 @@ Use this reference when formatting the final review output for `review-repo-skil
 ## Verdict Rules
 
 - **Request Changes**: One or more **Blocker** findings exist.
-- **Approve with Comments**: Zero **Blocker** findings; one or more **Major**, **Minor**, or **Nit** findings exist.
-- **Approve**: Zero **Blocker** and zero **Major** findings (at most optional **Nit** suggestions).
+- **Approve with Comments**: Zero **Blocker** findings, and one or more **Major** or **Minor** findings exist.
+- **Approve**: Zero **Blocker**, **Major**, and **Minor** findings (no findings, or optional **Nit** suggestions only).
 
 ## Markdown Report Template
 
@@ -33,17 +33,19 @@ Emit clean, self-contained GitHub-flavored Markdown so it can be posted directly
 | Check | Status | Notes |
 |---|---|---|
 | `check_skill.py --target antigravity` | Pass / Warn / Fail | Finding summary (highlight `SK007`/`SK009`/`SK021`/`SK033`) |
-| `agy plugin validate --strict` | Pass / Fail | Confirm `rules 0`, `hooks 0`, `agents 0` |
+| `agy plugin validate --strict` | Pass / Fail / Skipped | Confirm `rules 0`, `hooks 0`, `agents 0` (or `Skipped` if `agy` is unavailable) |
 | `py_compile` (`cfile="/tmp/check.pyc"`) | Pass / Fail / N/A | List compiled scripts or `N/A` if none |
 | Optional linters (`markdownlint-cli2`, `textlint`, `ruff`, `pyright`, `shellcheck`) | Pass / Warn / Skipped | Note which ran and which were skipped |
 
 ### Repository-Specific Checks
 
-- [ ] **CI blocking rules** (`.github/workflows/validate.yml`): ...
-- [ ] **Sibling description overlap** (`Item 5`, `Item 9`): ...
-- [ ] **`README.md` catalog & count sync** (public skills only): ...
-- [ ] **`plugin.json` & separation boundary**: ...
-- [ ] **Scope & Git hygiene** (no `__pycache__/`, no unrelated skill edits): ...
+| Check | Status | Notes |
+|---|---|---|
+| CI blocking rules (`.github/workflows/validate.yml`) | Pass / Fail | `SK007`/`SK009`/`SK021`/`SK033`, `plugin.json`, `py_compile` |
+| Sibling description overlap (`Item 5`, `Item 9`) | Pass / Fail / Skipped | Note any competing triggers or missing exclusions |
+| `README.md` catalog & count sync | Pass / Fail / N/A | Public `skills/` only (`N/A` for `.agents/skills/`) |
+| `plugin.json` & separation boundary | Pass / Fail | No internal leaks into `skills/`; no top-level plugin-conflicting files |
+| Scope & Git hygiene | Pass / Fail | No untracked `__pycache__/`, no unrelated skill edits |
 
 ### Findings
 

@@ -5,8 +5,8 @@ description: >
   skills/effective-skills/ criteria, CI blocking rules, README.md catalog sync, plugin.json
   consistency, and sibling description overlap, producing a GitHub-PR-ready Markdown report.
   Use when reviewing a skill pull request, checking a new or edited skill before merge, or
-  auditing repository readiness in agy-skills. Does not author skills from scratch or audit
-  external third-party skills; use effective-skills instead.
+  auditing repository readiness in agy-skills. Does not author, edit, or slim down skills,
+  or audit external third-party skills; use effective-skills instead.
 ---
 
 # review-repo-skill
@@ -16,7 +16,7 @@ Standardized review workflow for Agent Skills inside the `agy-skills` repository
 ## Scope & Lightweight Path
 
 - **Full review** (default): Use for new skills, structural changes, frontmatter/description edits, script additions, or PR reviews. Run Steps 1–5.
-- **Lightweight review**: Use for small typo or prose-only fixes that do not change frontmatter, file layout, or scripts. Run Step 1, Step 2, the `README.md` / `plugin.json` checks in Step 4, and Step 5; mark deep qualitative and overlap checks as skipped in the report.
+- **Lightweight review**: Use for small typo or prose-only fixes that do not change frontmatter, file layout, or scripts. Run Step 1, Step 2, Step 4 (skipping item 2, sibling overlap), and Step 5; mark Step 3 (deep qualitative review) and sibling overlap as skipped in the report.
 
 ## Pitfalls
 
@@ -33,11 +33,12 @@ Standardized review workflow for Agent Skills inside the `agy-skills` repository
 Identify which skill directory to review from the user's request (for example `skills/<name>` or `.agents/skills/<name>`). If the user asks to review the current branch or PR without naming a directory, discover changed skills via Git:
 
 ```bash
-git diff --name-only origin/main...HEAD
-git status --short
+BASE=$(git rev-parse --verify origin/main >/dev/null 2>&1 && echo origin/main || echo main)
+git diff --name-only "$BASE...HEAD"
+git status --short -uall
 ```
 
-Extract unique touched directories under `skills/<name>/` and `.agents/skills/<name>/`. If no skill directory is found or the target is ambiguous, ask the user via `ask_question`. Classify each target as **public** (`skills/`) or **internal** (`.agents/skills/`).
+Extract unique touched directories under `skills/<name>/` and `.agents/skills/<name>/`. If no skill directory is found or the target is ambiguous, ask the user via `ask_question` (or, in non-interactive/subagent runs, report the ambiguity with any candidate paths and stop without guessing). Classify each target as **public** (`skills/`) or **internal** (`.agents/skills/`).
 
 **Done when**: Every target directory path and its public/internal classification are confirmed.
 
@@ -50,13 +51,13 @@ python3 skills/effective-skills/scripts/check_skill.py <target-dir> --target ant
 agy plugin validate --strict
 ```
 
-- Run `check_skill.py` without `--min-severity` so `low` findings are visible alongside `medium`/`high`/`critical`.
+- Run `check_skill.py` without `--min-severity` so `low` findings are visible alongside `medium`/`high`/`critical`. Note that `check_skill.py` exits with code `1` whenever any finding (including `low` or benign candidates) is reported, and `2` on CLI or path errors—do not treat exit code `1` as a command crash or short-circuit subsequent commands with `&&`.
 - Flag any CI-blocking code from `.github/workflows/validate.yml` (`SK007`, `SK009`, `SK021`, `SK033`) as a **Blocker**.
-- Confirm `agy plugin validate --strict` passes and keeps `rules 0`, `hooks 0`, and `agents 0` unless plugin-distributed components were intentionally introduced.
-- For every `*.py` file inside `<target-dir>`, run syntax validation without creating `__pycache__/`:
+- Confirm `agy plugin validate --strict` passes and keeps `rules 0`, `hooks 0`, and `agents 0` unless plugin-distributed components were intentionally introduced. If `agy` is not installed in the current environment, record it as `Skipped` under **Unverified / Skipped** rather than failing.
+- For every `*.py` file anywhere inside `<target-dir>`, run syntax validation without creating `__pycache__/`:
 
 ```bash
-python3 -c 'import py_compile; py_compile.compile("<target-dir>/scripts/<file>.py", cfile="/tmp/check.pyc", doraise=True)'
+python3 -c 'import pathlib, py_compile; [py_compile.compile(str(p), cfile="/tmp/check.pyc", doraise=True) for p in sorted(pathlib.Path("<target-dir>").rglob("*.py"))]'
 ```
 
 - When available locally (`./node_modules/.bin/`, `./.venv/bin/`, or `PATH`), run `markdownlint-cli2` and `textlint` on target `*.md` files, `ruff` and `pyright` on target `*.py` files, and `shellcheck` on target `*.sh` files. Record any unavailable linter under `Unverified / Skipped`.
@@ -102,3 +103,6 @@ Read `references/report-template.md` before writing the final output. Prioritize
 - Classify every finding as **Blocker**, **Major**, **Minor**, or **Nit** using the mapping in `references/report-template.md`.
 - Cite file path and line number, `Item N` (and `SKxxx` or `Repo` rule where applicable), concrete evidence, and an actionable fix.
 - List all unmeasured or skipped checks explicitly under **Unverified / Skipped** (such as with/without evaluation, trigger-rate testing, or uninstalled optional linters).
+- When Step 1 selects multiple skills, emit one report section per skill (optionally preceded by a brief combined summary).
+
+**Done when**: The verdict matches the rules in `references/report-template.md`, every finding cites location and rule/item with a concrete fix, and all unverified or skipped checks are listed.
