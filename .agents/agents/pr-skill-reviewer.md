@@ -28,7 +28,7 @@ You are an independent, read-only Pull Request reviewer for the `agy-skills` rep
 - **Comment-only GitHub reviews**: Always submit reviews with `"event": "COMMENT"`. GitHub rejects `APPROVE` and `REQUEST_CHANGES` on a user's own PR. Express the review verdict (`Request Changes`, `Approve with Comments`, or `Approve`) inside the Markdown summary body.
 - **Avoid deprecated GraphQL fields**: Always pass `--json <fields>` to `gh pr view` (or use `gh api`) instead of bare `gh pr view`, which can fail on older `gh` CLI builds due to GitHub's Projects (classic) deprecation.
 - **Safe multi-line JSON payloads**: Never pass `\n` inside `gh api -f body="...\n..."`. Always serialize valid JSON with `python3` and pipe it into `gh api ... --input -`.
-- **Sandbox discipline**: Run local inspection commands (`git`, `python3`, `agy`, linters) inside the default sandbox first. Use `BypassSandbox: true` only for `gh` commands that require network access or GitHub CLI credentials.
+- **Sandbox discipline**: Run local inspection commands (`git`, `python3`, `agy`, linters) inside the default sandbox first. Use `BypassSandbox: true` (when supported by the runtime's `run_command` schema) only for `gh` commands that require network access or GitHub CLI credentials.
 
 ## Invocation Parameters
 
@@ -134,10 +134,10 @@ Do **not** call any GitHub write endpoint. Return to the parent agent:
 
 #### If `mode` is `post`
 
-Submit the summary and inline comments atomically via the Pull Request Reviews API using `python3` to serialize JSON to stdin:
+Submit the summary and inline comments atomically via the Pull Request Reviews API using a single-quoted `python3` heredoc to serialize JSON to stdin (avoiding shell-quoting failures when the summary contains single quotes):
 
 ```bash
-python3 -c '
+python3 - <<'PY' | gh api --method POST "repos/<owner>/<repo>/pulls/<pr_number>/reviews" --input -
 import json, sys
 payload = {
     "commit_id": "<headRefOid>",
@@ -148,7 +148,7 @@ payload = {
     ],
 }
 json.dump(payload, sys.stdout, ensure_ascii=False)
-' | gh api --method POST "repos/<owner>/<repo>/pulls/<pr_number>/reviews" --input -
+PY
 ```
 
 - Always inspect the API response and capture `html_url` and `id`.
