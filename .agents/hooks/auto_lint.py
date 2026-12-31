@@ -11,8 +11,7 @@ installed. Repo-local binaries under node_modules/.bin and .venv/bin (or
 .venv/Scripts on Windows) are preferred automatically.
 """
 
-from __future__ import annotations
-
+import io
 import json
 import os
 import py_compile
@@ -40,23 +39,35 @@ INSTALL_HINTS: dict[str, str] = {
 
 def emit(obj: dict[str, object]) -> int:
     """Emit strict protojson to stdout and return exit code 0."""
-    sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
+    sys.stdout.write(json.dumps(obj, ensure_ascii=True) + "\n")
     return 0
 
 
 def _is_executable(candidate: Path, *, is_windows: bool) -> bool:
-    """Return True if candidate is an executable file for the target platform."""
-    if not candidate.is_file():
+    """Return True if candidate is an executable file for the target platform.
+
+    On Windows, callers are expected to append executable extensions (e.g. .exe, .cmd)
+    before checking, so only regular-file existence is verified.
+    """
+    try:
+        if not candidate.is_file():
+            return False
+    except OSError:
         return False
     if is_windows:
         return True
     return os.access(candidate, os.X_OK)
 
 
-def resolve_binary(binary: str, repo_root: Path) -> str | None:
+def resolve_binary(
+    binary: str,
+    repo_root: Path,
+    *,
+    is_windows: bool | None = None,
+) -> str | None:
     """Resolve a linter binary from repo-local tool dirs, GOPATH/bin, or PATH."""
-    is_windows = os.name == "nt"
-    path_cls = type(repo_root)
+    if is_windows is None:
+        is_windows = os.name == "nt"
     local_candidates: list[Path] = []
     if binary in {"markdownlint-cli2", "textlint"}:
         if shutil.which("node") is None:
@@ -76,10 +87,18 @@ def resolve_binary(binary: str, repo_root: Path) -> str | None:
             for entry in gopath.split(sep):
                 entry = entry.strip()
                 if entry:
-                    local_candidates.append(path_cls(entry) / "bin" / bin_name)
-        userprofile = os.environ.get("USERPROFILE") if is_windows else None
-        home_dir = path_cls(userprofile) if userprofile else path_cls.home()
-        local_candidates.append(home_dir / "go" / "bin" / bin_name)
+                    local_candidates.append(Path(entry) / "bin" / bin_name)
+        userprofile = (os.environ.get("USERPROFILE") or "").strip() if is_windows else ""
+        home_dir: Path | None
+        if userprofile:
+            home_dir = Path(userprofile)
+        else:
+            try:
+                home_dir = Path.home()
+            except RuntimeError:
+                home_dir = None
+        if home_dir is not None:
+            local_candidates.append(home_dir / "go" / "bin" / bin_name)
 
     for candidate in local_candidates:
         if _is_executable(candidate, is_windows=is_windows):
@@ -109,6 +128,8 @@ def run_cmd(
             cwd=str(cwd),
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=timeout,
         )
     except subprocess.TimeoutExpired:
@@ -246,6 +267,8 @@ def find_skill_dir(rel_parts: tuple[str, ...], repo_root: Path) -> tuple[Path | 
 
 
 def main() -> int:
+    if isinstance(sys.stdin, io.TextIOWrapper):
+        sys.stdin.reconfigure(encoding="utf-8", errors="replace")
     raw_stdin = sys.stdin.read()
     if not raw_stdin.strip():
         return emit({})

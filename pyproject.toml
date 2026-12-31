@@ -32,6 +32,7 @@ select = [
   "UP",  # pyupgrade (Python 3.14 syntax modernization)
   "SIM", # flake8-simplify (resource/control-flow simplifications)
   "S",   # flake8-bandit (security checks)
+  "PT",  # flake8-pytest-style (pytest best practices)
   "RUF", # Ruff-specific rules (unused noqa, etc.)
 ]
 ignore = [
@@ -49,6 +50,8 @@ ignore = [
 [tool.pytest.ini_options]
 testpaths = [".agents/hooks/tests"]
 pythonpath = [".agents/hooks"]
+addopts = ["-ra", "--strict-markers"]
+filterwarnings = ["error"]
 
 [tool.pyright]
 pythonVersion = "3.14"
