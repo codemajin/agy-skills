@@ -7,8 +7,8 @@ Reads camelCase protojson hook input from stdin and writes strict protojson to s
 
 Optional external linters (markdownlint-cli2, textlint, ruff, pyright, agy,
 shellcheck, actionlint) degrade gracefully with a setup hint on stderr when not
-installed. Repo-local binaries under node_modules/.bin and .venv/bin are
-preferred automatically.
+installed. Repo-local binaries under node_modules/.bin and .venv/bin (or
+.venv/Scripts on Windows) are preferred automatically.
 """
 
 from __future__ import annotations
@@ -44,23 +44,45 @@ def emit(obj: dict[str, object]) -> int:
     return 0
 
 
+def _is_executable(candidate: Path, *, is_windows: bool) -> bool:
+    """Return True if candidate is an executable file for the target platform."""
+    if not candidate.is_file():
+        return False
+    if is_windows:
+        return True
+    return os.access(candidate, os.X_OK)
+
+
 def resolve_binary(binary: str, repo_root: Path) -> str | None:
     """Resolve a linter binary from repo-local tool dirs, GOPATH/bin, or PATH."""
+    is_windows = os.name == "nt"
+    path_cls = type(repo_root)
     local_candidates: list[Path] = []
     if binary in {"markdownlint-cli2", "textlint"}:
         if shutil.which("node") is None:
             return None
-        local_candidates.append(repo_root / "node_modules" / ".bin" / binary)
+        bin_name = f"{binary}.cmd" if is_windows else binary
+        local_candidates.append(repo_root / "node_modules" / ".bin" / bin_name)
     elif binary in {"ruff", "pyright"}:
-        local_candidates.append(repo_root / ".venv" / "bin" / binary)
+        if is_windows:
+            local_candidates.append(repo_root / ".venv" / "Scripts" / f"{binary}.exe")
+        else:
+            local_candidates.append(repo_root / ".venv" / "bin" / binary)
     elif binary == "actionlint":
+        bin_name = f"{binary}.exe" if is_windows else binary
         gopath = os.environ.get("GOPATH")
         if gopath:
-            local_candidates.append(Path(gopath) / "bin" / binary)
-        local_candidates.append(Path.home() / "go" / "bin" / binary)
+            sep = ";" if is_windows else ":"
+            for entry in gopath.split(sep):
+                entry = entry.strip()
+                if entry:
+                    local_candidates.append(path_cls(entry) / "bin" / bin_name)
+        userprofile = os.environ.get("USERPROFILE") if is_windows else None
+        home_dir = path_cls(userprofile) if userprofile else path_cls.home()
+        local_candidates.append(home_dir / "go" / "bin" / bin_name)
 
     for candidate in local_candidates:
-        if candidate.is_file() and os.access(candidate, os.X_OK):
+        if _is_executable(candidate, is_windows=is_windows):
             return str(candidate)
 
     return shutil.which(binary)
