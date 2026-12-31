@@ -48,7 +48,7 @@ This installs the following dev tools into `node_modules/.bin/`:
 go install github.com/rhysd/actionlint/cmd/actionlint@latest
 ```
 
-Ensure `$(go env GOPATH)/bin` (typically `~/go/bin`) is on your `PATH`. The auto-lint hook also checks `~/go/bin/actionlint` automatically.
+Ensure `$(go env GOPATH)/bin` (typically `~/go/bin` on POSIX or `%USERPROFILE%\go\bin` on Windows) is on your `PATH`. The auto-lint hook also checks `~/go/bin/actionlint` (or `%USERPROFILE%\go\bin\actionlint.exe` on Windows) automatically.
 
 ### 4. Install Python Linter and Type Checker (`uv`)
 
@@ -60,6 +60,7 @@ This creates `.venv/` from `pyproject.toml` and installs:
 
 - `ruff` — fast Python linter
 - `pyright` — static type checker for Python scripts
+- `pytest` (`pytest-mock`, `pytest-cov`) — unit test runner for repo-internal Python tooling
 
 ## Supply-Chain Cooldown Policy
 
@@ -72,7 +73,8 @@ To reduce exposure to freshly compromised package releases, both `npm` and `uv` 
 
 `.agents/hooks.json` registers `.agents/hooks/auto_lint.py` on `PostToolUse` (`write_file|edit_file`).
 
-- Repo-local binaries under `node_modules/.bin/` and `.venv/bin/` are detected automatically (no need to activate `.venv`).
+- Repo-local binaries under `node_modules/.bin/` (`.cmd` on Windows), `.venv/bin/` (`.venv/Scripts/*.exe` on Windows), and `GOPATH/bin` (`%USERPROFILE%\go\bin\actionlint.exe` on Windows) are detected automatically without activating `.venv`.
+- `.agents/hooks.json` launches `hooks/auto_lint.py` via `python3 || python || py -3`, supporting both POSIX (`sh -c`) and Windows (`cmd /c`). On Windows, if the Microsoft Store `python3.exe` App Execution Alias intercepts `python3`, disable it in Windows Settings or ensure `python` / `py` is available on `PATH`.
 - Any optional linter that is not yet installed degrades gracefully with a setup hint on `stderr` without blocking edits.
 - When a linter reports violations, the diagnostics are returned to the agent immediately via `overwriteResult`.
 
@@ -89,9 +91,10 @@ python3 skills/effective-skills/scripts/check_skill.py skills/<skill-name> --tar
 npm run lint:md
 npm run lint:text
 
-# Python lint and type check
+# Python lint, type check, and unit tests
 uv run ruff check .agents/hooks skills
 uv run pyright
+uv run pytest -v --cov=auto_lint --cov-report=term-missing
 
 # GitHub Actions workflow check
 actionlint .github/workflows/*.yml

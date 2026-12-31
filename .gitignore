@@ -6,6 +6,8 @@ node_modules/
 __pycache__/
 *.py[cod]
 .ruff_cache/
+.pytest_cache/
+.coverage
 
 # Local working notes (untracked)
 issues/

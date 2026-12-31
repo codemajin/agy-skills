@@ -1,0 +1,559 @@
+"""Unit and scenario tests for .agents/hooks/auto_lint.py and .agents/hooks.json."""
+
+import json
+import os
+import stat
+import subprocess
+from pathlib import Path
+
+import auto_lint
+import pytest
+from pytest_mock import MockerFixture
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+HOOKS_JSON = REPO_ROOT / ".agents" / "hooks.json"
+
+
+def _touch_file(path: Path, *, executable: bool = False) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("#!/bin/sh\n", encoding="utf-8")
+    if executable:
+        path.chmod(path.stat().st_mode | stat.S_IXUSR)
+    return path
+
+
+class TestResolveBinaryPosix:
+    @pytest.fixture(autouse=True)
+    def _isolate_env(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.delenv("GOPATH", raising=False)
+        monkeypatch.delenv("USERPROFILE", raising=False)
+        isolated_home = tmp_path / "_isolated_home"
+        monkeypatch.setattr(auto_lint.Path, "home", classmethod(lambda cls: isolated_home))
+
+    @pytest.mark.parametrize("tool", ["markdownlint-cli2", "textlint"])
+    def test_node_tools_prefer_repo_local_binary_over_path(
+        self,
+        tool: str,
+        tmp_path: Path,
+        mocker: MockerFixture,
+    ) -> None:
+        local_bin = _touch_file(tmp_path / "node_modules" / ".bin" / tool, executable=True)
+        which_spy = mocker.patch.object(
+            auto_lint.shutil,
+            "which",
+            autospec=True,
+            side_effect=lambda name: f"/usr/bin/{name}",
+        )
+
+        assert auto_lint.resolve_binary(tool, tmp_path, is_windows=False) == str(local_bin)
+        which_spy.assert_called_once_with("node")
+
+    @pytest.mark.parametrize("tool", ["markdownlint-cli2", "textlint"])
+    def test_node_tools_fallback_to_path_when_local_missing(
+        self,
+        tool: str,
+        tmp_path: Path,
+        mocker: MockerFixture,
+    ) -> None:
+        mocker.patch.object(
+            auto_lint.shutil,
+            "which",
+            autospec=True,
+            side_effect=lambda name: f"/usr/local/bin/{name}",
+        )
+
+        assert auto_lint.resolve_binary(tool, tmp_path, is_windows=False) == f"/usr/local/bin/{tool}"
+
+    @pytest.mark.parametrize("tool", ["markdownlint-cli2", "textlint"])
+    def test_node_tools_return_none_without_node(
+        self,
+        tool: str,
+        tmp_path: Path,
+        mocker: MockerFixture,
+    ) -> None:
+        _touch_file(tmp_path / "node_modules" / ".bin" / tool, executable=True)
+        mocker.patch.object(auto_lint.shutil, "which", autospec=True, return_value=None)
+
+        assert auto_lint.resolve_binary(tool, tmp_path, is_windows=False) is None
+
+    def test_non_executable_local_binary_falls_back_to_path(
+        self,
+        tmp_path: Path,
+        mocker: MockerFixture,
+    ) -> None:
+        _touch_file(tmp_path / ".venv" / "bin" / "ruff", executable=False)
+        mocker.patch.object(auto_lint.os, "access", autospec=True, return_value=False)
+        mocker.patch.object(auto_lint.shutil, "which", autospec=True, return_value="/usr/local/bin/ruff")
+
+        assert auto_lint.resolve_binary("ruff", tmp_path, is_windows=False) == "/usr/local/bin/ruff"
+
+    @pytest.mark.skipif(os.name == "nt", reason="POSIX execute permission bit check")
+    def test_non_executable_local_binary_uses_real_posix_access(
+        self,
+        tmp_path: Path,
+        mocker: MockerFixture,
+    ) -> None:
+        _touch_file(tmp_path / ".venv" / "bin" / "ruff", executable=False)
+        mocker.patch.object(auto_lint.shutil, "which", autospec=True, return_value="/usr/local/bin/ruff")
+
+        assert auto_lint.resolve_binary("ruff", tmp_path, is_windows=False) == "/usr/local/bin/ruff"
+
+    def test_directory_at_candidate_path_is_ignored(
+        self,
+        tmp_path: Path,
+        mocker: MockerFixture,
+    ) -> None:
+        (tmp_path / ".venv" / "bin" / "ruff").mkdir(parents=True)
+        mocker.patch.object(auto_lint.shutil, "which", autospec=True, return_value="/usr/local/bin/ruff")
+
+        assert auto_lint.resolve_binary("ruff", tmp_path, is_windows=False) == "/usr/local/bin/ruff"
+
+    def test_is_file_oserror_falls_back_to_path(
+        self,
+        tmp_path: Path,
+        mocker: MockerFixture,
+    ) -> None:
+        mocker.patch.object(auto_lint.Path, "is_file", autospec=True, side_effect=OSError("invalid path"))
+        mocker.patch.object(auto_lint.shutil, "which", autospec=True, return_value="/usr/local/bin/ruff")
+
+        assert auto_lint.resolve_binary("ruff", tmp_path, is_windows=False) == "/usr/local/bin/ruff"
+
+    @pytest.mark.parametrize("tool", ["ruff", "pyright"])
+    def test_python_tools_prefer_venv_bin_over_path(
+        self,
+        tool: str,
+        tmp_path: Path,
+        mocker: MockerFixture,
+    ) -> None:
+        local_bin = _touch_file(tmp_path / ".venv" / "bin" / tool, executable=True)
+        which_spy = mocker.patch.object(auto_lint.shutil, "which", autospec=True, return_value=f"/usr/bin/{tool}")
+
+        assert auto_lint.resolve_binary(tool, tmp_path, is_windows=False) == str(local_bin)
+        which_spy.assert_not_called()
+
+    @pytest.mark.parametrize("gopath_layout", ["single", "multi", "whitespace_and_empty"])
+    def test_actionlint_resolves_gopath_layouts(
+        self,
+        gopath_layout: str,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        mocker: MockerFixture,
+    ) -> None:
+        first_gopath = tmp_path / "go1"
+        second_gopath = tmp_path / "go2"
+        actionlint_bin = _touch_file(second_gopath / "bin" / "actionlint", executable=True)
+        if gopath_layout == "single":
+            monkeypatch.setenv("GOPATH", str(second_gopath))
+        elif gopath_layout == "multi":
+            monkeypatch.setenv("GOPATH", f"{first_gopath}:{second_gopath}")
+        else:
+            monkeypatch.setenv("GOPATH", f" : {first_gopath} :  {second_gopath}  : ")
+        mocker.patch.object(auto_lint.shutil, "which", autospec=True, return_value=None)
+
+        assert auto_lint.resolve_binary("actionlint", tmp_path, is_windows=False) == str(actionlint_bin)
+
+    def test_actionlint_prefers_first_gopath_entry_over_later_and_home(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        mocker: MockerFixture,
+    ) -> None:
+        first_bin = _touch_file(tmp_path / "go1" / "bin" / "actionlint", executable=True)
+        _touch_file(tmp_path / "go2" / "bin" / "actionlint", executable=True)
+        _touch_file(tmp_path / "_isolated_home" / "go" / "bin" / "actionlint", executable=True)
+        monkeypatch.setenv("GOPATH", f"{tmp_path / 'go1'}:{tmp_path / 'go2'}")
+        mocker.patch.object(auto_lint.shutil, "which", autospec=True, return_value="/usr/local/bin/actionlint")
+
+        assert auto_lint.resolve_binary("actionlint", tmp_path, is_windows=False) == str(first_bin)
+
+    @pytest.mark.parametrize("gopath_value", [None, "", "   "])
+    def test_actionlint_resolves_home_go_bin_and_ignores_userprofile(
+        self,
+        gopath_value: str | None,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        mocker: MockerFixture,
+    ) -> None:
+        if gopath_value is not None:
+            monkeypatch.setenv("GOPATH", gopath_value)
+        _touch_file(tmp_path / "win_profile" / "go" / "bin" / "actionlint", executable=True)
+        monkeypatch.setenv("USERPROFILE", str(tmp_path / "win_profile"))
+        home_bin = _touch_file(tmp_path / "_isolated_home" / "go" / "bin" / "actionlint", executable=True)
+        mocker.patch.object(auto_lint.shutil, "which", autospec=True, return_value=None)
+
+        assert auto_lint.resolve_binary("actionlint", tmp_path, is_windows=False) == str(home_bin)
+
+    def test_actionlint_falls_back_to_home_when_gopath_has_no_binary(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        mocker: MockerFixture,
+    ) -> None:
+        monkeypatch.setenv("GOPATH", str(tmp_path / "empty_gopath"))
+        home_bin = _touch_file(tmp_path / "_isolated_home" / "go" / "bin" / "actionlint", executable=True)
+        mocker.patch.object(auto_lint.shutil, "which", autospec=True, return_value=None)
+
+        assert auto_lint.resolve_binary("actionlint", tmp_path, is_windows=False) == str(home_bin)
+
+    def test_actionlint_handles_home_runtime_error(
+        self,
+        tmp_path: Path,
+        mocker: MockerFixture,
+    ) -> None:
+        mocker.patch.object(auto_lint.Path, "home", autospec=True, side_effect=RuntimeError("no home"))
+        mocker.patch.object(auto_lint.shutil, "which", autospec=True, return_value="/usr/local/bin/actionlint")
+
+        assert auto_lint.resolve_binary("actionlint", tmp_path, is_windows=False) == "/usr/local/bin/actionlint"
+
+    @pytest.mark.parametrize(
+        ("tool", "which_result"),
+        [
+            ("agy", "/usr/local/bin/agy"),
+            ("shellcheck", "/usr/bin/shellcheck"),
+            ("shellcheck", None),
+        ],
+    )
+    def test_other_binaries_delegate_directly_to_path(
+        self,
+        tool: str,
+        which_result: str | None,
+        tmp_path: Path,
+        mocker: MockerFixture,
+    ) -> None:
+        which_spy = mocker.patch.object(auto_lint.shutil, "which", autospec=True, return_value=which_result)
+
+        assert auto_lint.resolve_binary(tool, tmp_path, is_windows=False) == which_result
+        which_spy.assert_called_once_with(tool)
+
+    def test_default_is_windows_uses_host_platform(
+        self,
+        tmp_path: Path,
+        mocker: MockerFixture,
+    ) -> None:
+        which_spy = mocker.patch.object(auto_lint.shutil, "which", autospec=True, return_value="/usr/bin/agy")
+
+        assert auto_lint.resolve_binary("agy", tmp_path) == "/usr/bin/agy"
+        which_spy.assert_called_once_with("agy")
+
+
+class TestResolveBinaryWindows:
+    @pytest.fixture(autouse=True)
+    def _isolate_env(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.delenv("GOPATH", raising=False)
+        monkeypatch.delenv("USERPROFILE", raising=False)
+        isolated_home = tmp_path / "_isolated_home"
+        monkeypatch.setattr(auto_lint.Path, "home", classmethod(lambda cls: isolated_home))
+
+    @pytest.mark.parametrize("tool", ["markdownlint-cli2", "textlint"])
+    def test_node_tools_prefer_cmd_shim_over_path(
+        self,
+        tool: str,
+        tmp_path: Path,
+        mocker: MockerFixture,
+    ) -> None:
+        _touch_file(tmp_path / "node_modules" / ".bin" / tool, executable=False)
+        cmd_bin = _touch_file(tmp_path / "node_modules" / ".bin" / f"{tool}.cmd", executable=False)
+        which_spy = mocker.patch.object(
+            auto_lint.shutil,
+            "which",
+            autospec=True,
+            side_effect=lambda name: rf"C:\Tools\{name}.cmd" if name != "node" else r"C:\Program Files\nodejs\node.exe",
+        )
+
+        assert auto_lint.resolve_binary(tool, tmp_path, is_windows=True) == str(cmd_bin)
+        which_spy.assert_called_once_with("node")
+
+    @pytest.mark.parametrize("tool", ["markdownlint-cli2", "textlint"])
+    def test_node_tools_ignore_extensionless_posix_shim_and_fallback_to_path(
+        self,
+        tool: str,
+        tmp_path: Path,
+        mocker: MockerFixture,
+    ) -> None:
+        _touch_file(tmp_path / "node_modules" / ".bin" / tool, executable=True)
+        mocker.patch.object(
+            auto_lint.shutil,
+            "which",
+            autospec=True,
+            side_effect=lambda name: (
+                r"C:\Program Files\nodejs\node.exe" if name == "node" else rf"C:\Global\{name}.cmd"
+            ),
+        )
+
+        assert auto_lint.resolve_binary(tool, tmp_path, is_windows=True) == rf"C:\Global\{tool}.cmd"
+
+    @pytest.mark.parametrize("tool", ["markdownlint-cli2", "textlint"])
+    def test_node_tools_ignore_directory_named_cmd(
+        self,
+        tool: str,
+        tmp_path: Path,
+        mocker: MockerFixture,
+    ) -> None:
+        (tmp_path / "node_modules" / ".bin" / f"{tool}.cmd").mkdir(parents=True)
+        mocker.patch.object(
+            auto_lint.shutil,
+            "which",
+            autospec=True,
+            side_effect=lambda name: r"C:\Program Files\nodejs\node.exe" if name == "node" else None,
+        )
+
+        assert auto_lint.resolve_binary(tool, tmp_path, is_windows=True) is None
+
+    @pytest.mark.parametrize("tool", ["markdownlint-cli2", "textlint"])
+    def test_node_tools_return_none_without_node(
+        self,
+        tool: str,
+        tmp_path: Path,
+        mocker: MockerFixture,
+    ) -> None:
+        _touch_file(tmp_path / "node_modules" / ".bin" / f"{tool}.cmd", executable=False)
+        mocker.patch.object(auto_lint.shutil, "which", autospec=True, return_value=None)
+
+        assert auto_lint.resolve_binary(tool, tmp_path, is_windows=True) is None
+
+    @pytest.mark.parametrize("tool", ["ruff", "pyright"])
+    def test_python_tools_prefer_venv_scripts_exe_over_path(
+        self,
+        tool: str,
+        tmp_path: Path,
+        mocker: MockerFixture,
+    ) -> None:
+        _touch_file(tmp_path / ".venv" / "bin" / tool, executable=True)
+        exe_bin = _touch_file(tmp_path / ".venv" / "Scripts" / f"{tool}.exe", executable=False)
+        which_spy = mocker.patch.object(
+            auto_lint.shutil,
+            "which",
+            autospec=True,
+            return_value=rf"C:\Tools\{tool}.exe",
+        )
+
+        assert auto_lint.resolve_binary(tool, tmp_path, is_windows=True) == str(exe_bin)
+        which_spy.assert_not_called()
+
+    @pytest.mark.parametrize("tool", ["ruff", "pyright"])
+    def test_python_tools_ignore_posix_venv_bin_and_fallback_to_path(
+        self,
+        tool: str,
+        tmp_path: Path,
+        mocker: MockerFixture,
+    ) -> None:
+        _touch_file(tmp_path / ".venv" / "bin" / tool, executable=True)
+        fallback = rf"C:\Tools\{tool}.exe"
+        mocker.patch.object(auto_lint.shutil, "which", autospec=True, return_value=fallback)
+
+        assert auto_lint.resolve_binary(tool, tmp_path, is_windows=True) == fallback
+
+    @pytest.mark.parametrize("gopath_layout", ["single", "multi", "whitespace_and_empty"])
+    def test_actionlint_resolves_gopath_exe_layouts(
+        self,
+        gopath_layout: str,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        mocker: MockerFixture,
+    ) -> None:
+        first_gopath = tmp_path / "go1"
+        second_gopath = tmp_path / "go2"
+        actionlint_exe = _touch_file(second_gopath / "bin" / "actionlint.exe", executable=False)
+        if gopath_layout == "single":
+            monkeypatch.setenv("GOPATH", str(second_gopath))
+        elif gopath_layout == "multi":
+            monkeypatch.setenv("GOPATH", f"{first_gopath};{second_gopath}")
+        else:
+            monkeypatch.setenv("GOPATH", f" ; {first_gopath} ;  {second_gopath}  ; ")
+        mocker.patch.object(auto_lint.shutil, "which", autospec=True, return_value=None)
+
+        assert auto_lint.resolve_binary("actionlint", tmp_path, is_windows=True) == str(actionlint_exe)
+
+    def test_actionlint_prefers_first_gopath_over_userprofile_and_path(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        mocker: MockerFixture,
+    ) -> None:
+        first_exe = _touch_file(tmp_path / "go1" / "bin" / "actionlint.exe", executable=False)
+        _touch_file(tmp_path / "go2" / "bin" / "actionlint.exe", executable=False)
+        profile = tmp_path / "Users" / "dev"
+        _touch_file(profile / "go" / "bin" / "actionlint.exe", executable=False)
+        monkeypatch.setenv("GOPATH", f"{tmp_path / 'go1'};{tmp_path / 'go2'}")
+        monkeypatch.setenv("USERPROFILE", str(profile))
+        mocker.patch.object(auto_lint.shutil, "which", autospec=True, return_value=r"C:\Go\bin\actionlint.exe")
+
+        assert auto_lint.resolve_binary("actionlint", tmp_path, is_windows=True) == str(first_exe)
+
+    def test_actionlint_resolves_userprofile_go_bin_exe(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        mocker: MockerFixture,
+    ) -> None:
+        fake_profile = tmp_path / "Users" / "dev"
+        actionlint_exe = _touch_file(fake_profile / "go" / "bin" / "actionlint.exe", executable=False)
+        monkeypatch.setenv("USERPROFILE", f" {fake_profile} ")
+        mocker.patch.object(auto_lint.shutil, "which", autospec=True, return_value=None)
+
+        assert auto_lint.resolve_binary("actionlint", tmp_path, is_windows=True) == str(actionlint_exe)
+
+    @pytest.mark.parametrize("userprofile_value", [None, "", "   "])
+    def test_actionlint_falls_back_to_path_home_when_userprofile_unset_or_blank(
+        self,
+        userprofile_value: str | None,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        mocker: MockerFixture,
+    ) -> None:
+        if userprofile_value is not None:
+            monkeypatch.setenv("USERPROFILE", userprofile_value)
+        home_exe = _touch_file(tmp_path / "_isolated_home" / "go" / "bin" / "actionlint.exe", executable=False)
+        mocker.patch.object(auto_lint.shutil, "which", autospec=True, return_value=None)
+
+        assert auto_lint.resolve_binary("actionlint", tmp_path, is_windows=True) == str(home_exe)
+
+    def test_actionlint_falls_back_to_path_when_missing(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        mocker: MockerFixture,
+    ) -> None:
+        monkeypatch.setenv("USERPROFILE", str(tmp_path / "empty-profile"))
+        mocker.patch.object(auto_lint.shutil, "which", autospec=True, return_value=r"C:\Go\bin\actionlint.exe")
+
+        assert auto_lint.resolve_binary("actionlint", tmp_path, is_windows=True) == r"C:\Go\bin\actionlint.exe"
+
+    @pytest.mark.parametrize(
+        ("tool", "which_result"),
+        [
+            ("agy", r"C:\Tools\agy.exe"),
+            ("shellcheck", r"C:\Tools\shellcheck.exe"),
+            ("shellcheck", None),
+        ],
+    )
+    def test_other_binaries_delegate_directly_to_path(
+        self,
+        tool: str,
+        which_result: str | None,
+        tmp_path: Path,
+        mocker: MockerFixture,
+    ) -> None:
+        which_spy = mocker.patch.object(auto_lint.shutil, "which", autospec=True, return_value=which_result)
+
+        assert auto_lint.resolve_binary(tool, tmp_path, is_windows=True) == which_result
+        which_spy.assert_called_once_with(tool)
+
+
+class TestRunOptionalCmdIntegration:
+    def test_passes_resolved_windows_binary_to_run_cmd(
+        self,
+        tmp_path: Path,
+        mocker: MockerFixture,
+    ) -> None:
+        resolved = r"C:\repo\.venv\Scripts\ruff.exe"
+        mocker.patch.object(auto_lint, "resolve_binary", autospec=True, return_value=resolved)
+        run_cmd_spy = mocker.patch.object(auto_lint, "run_cmd", autospec=True)
+        findings: list[tuple[str, str]] = []
+        skipped: list[str] = []
+
+        auto_lint.run_optional_cmd(
+            "ruff",
+            ["check", "sample.py"],
+            cwd=tmp_path,
+            label="ruff",
+            findings=findings,
+            skipped=skipped,
+            deadline=999999.0,
+        )
+
+        run_cmd_spy.assert_called_once_with(
+            [resolved, "check", "sample.py"],
+            cwd=tmp_path,
+            label="ruff",
+            findings=findings,
+            deadline=999999.0,
+        )
+        assert skipped == []
+
+    def test_skips_missing_binary_and_logs_setup_hint_once(
+        self,
+        tmp_path: Path,
+        mocker: MockerFixture,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        mocker.patch.object(auto_lint, "resolve_binary", autospec=True, return_value=None)
+        run_cmd_spy = mocker.patch.object(auto_lint, "run_cmd", autospec=True)
+        findings: list[tuple[str, str]] = []
+        skipped: list[str] = []
+
+        for _ in range(2):
+            auto_lint.run_optional_cmd(
+                "ruff",
+                ["check", "sample.py"],
+                cwd=tmp_path,
+                label="ruff",
+                findings=findings,
+                skipped=skipped,
+                deadline=999999.0,
+            )
+
+        run_cmd_spy.assert_not_called()
+        assert skipped == ["ruff"]
+        stderr_lines = [line for line in capsys.readouterr().err.splitlines() if line.strip()]
+        assert len(stderr_lines) == 1
+        assert "Optional linter 'ruff' not found" in stderr_lines[0]
+        assert "uv sync" in stderr_lines[0]
+
+
+class TestHooksJsonConfig:
+    def test_hooks_json_uses_cross_platform_fallback_order(self) -> None:
+        data = json.loads(HOOKS_JSON.read_text(encoding="utf-8"))
+        hooks = data["skill-auto-lint"]["PostToolUse"][0]["hooks"]
+        command = hooks[0]["command"]
+        chain = [part.strip() for part in command.split("||")]
+
+        assert chain == [
+            "python3 hooks/auto_lint.py",
+            "python hooks/auto_lint.py",
+            "py -3 hooks/auto_lint.py",
+        ]
+
+    @pytest.mark.skipif(os.name == "nt", reason="POSIX sh smoke test")
+    def test_hooks_json_command_runs_via_posix_sh(self) -> None:
+        data = json.loads(HOOKS_JSON.read_text(encoding="utf-8"))
+        command = data["skill-auto-lint"]["PostToolUse"][0]["hooks"][0]["command"]
+
+        res = subprocess.run(
+            ["sh", "-c", command],
+            cwd=str(REPO_ROOT / ".agents"),
+            input="",
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=15,
+        )
+
+        assert res.returncode == 0
+        assert json.loads(res.stdout) == {}
+
+    @pytest.mark.skipif(os.name != "nt", reason="Windows cmd smoke test")
+    def test_hooks_json_command_runs_via_windows_cmd(self) -> None:
+        data = json.loads(HOOKS_JSON.read_text(encoding="utf-8"))
+        command = data["skill-auto-lint"]["PostToolUse"][0]["hooks"][0]["command"]
+
+        res = subprocess.run(
+            ["cmd", "/c", command],
+            cwd=str(REPO_ROOT / ".agents"),
+            input="",
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=15,
+        )
+
+        assert res.returncode == 0
+        assert json.loads(res.stdout) == {}

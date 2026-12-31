@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 ./hooks/auto_lint.py",
+            "command": "python3 hooks/auto_lint.py || python hooks/auto_lint.py || py -3 hooks/auto_lint.py",
             "timeout": 40
           }
         ]
