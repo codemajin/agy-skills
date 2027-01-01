@@ -164,6 +164,10 @@ async def worker(items: List[str], name: Optional[str]):
         # Target 3.13 should not flag PY062 (future annotations)
         assert "PY062" not in _ids("from __future__ import annotations\n", target=(3, 13))
 
+        # logger.log(level, f"...") should also trigger PY061
+        log_src = 'import logging\nlogger = logging.getLogger(__name__)\nlogger.log(logging.INFO, f"val={1}")\n'
+        assert "PY061" in _ids(log_src)
+
 
 class TestPyprojectAudit:
     def test_pyproject_rules_py070_through_py074(self, tmp_path: Path) -> None:

@@ -32,6 +32,7 @@ import os
 import re
 import sys
 from dataclasses import asdict, dataclass
+from pathlib import Path
 
 SEVERITIES = ["low", "medium", "high", "critical"]
 DEFAULT_EXCLUDES = {"node_modules", ".nuxt", ".output", "dist", "coverage", ".git", ".vercel", ".netlify"}
@@ -80,56 +81,42 @@ class Checker:
         p2 = int(m.group(3)) if m.group(3) and m.group(3).isdigit() else 0
         return (p0, p1, p2)
 
-    # ---------- package.json ----------
-    def check_package(self):
-        path = os.path.join(self.root, "package.json")
-        if not os.path.isfile(path):
+    def _check_nuxt_dep(self, deps: dict[str, str], path: str, line_for) -> None:
+        if "nuxt" not in deps:
             return
-        try:
-            with open(path, encoding="utf-8") as f:
-                text = f.read()
-            pkg = json.loads(text)
-        except (OSError, json.JSONDecodeError) as e:
-            raise SystemExit(f"Failed to read package.json: {e}") from e
-        deps = {}
-        for k in ("dependencies", "devDependencies", "peerDependencies"):
-            deps.update(pkg.get(k) or {})
+        self.is_nuxt = True
+        v = self.major_minor_patch(deps["nuxt"])
+        if not (v and len(v) == 3):
+            return
+        if v[0] < 4:
+            self.add(
+                "VUE001",
+                "high",
+                2,
+                path,
+                line_for("nuxt"),
+                f"nuxt {deps['nuxt']}: Nuxt 3 and earlier are EOL (Nuxt 3 EOL: 2026-07-31). Migrate to Nuxt 4",
+            )
+        elif v < (4, 5, 1):
+            self.add(
+                "VUE006",
+                "high",
+                6,
+                path,
+                line_for("nuxt"),
+                f"nuxt {deps['nuxt']}: versions below 4.5.1 lack server-side RCE and related fixes. Upgrade to latest 4.x",
+            )
+        elif v < (4, 6, 4):
+            self.add(
+                "VUE006",
+                "medium",
+                6,
+                path,
+                line_for("nuxt"),
+                f"nuxt {deps['nuxt']}: may lack 4.6.3 / 4.6.4 security fixes. Check for the latest patch",
+            )
 
-        def line_for(name):
-            i = text.find(f'"{name}"')
-            return self.line_of(text, i) if i >= 0 else 1
-
-        if "nuxt" in deps:
-            self.is_nuxt = True
-            v = self.major_minor_patch(deps["nuxt"])
-            if v and len(v) == 3:
-                if v[0] < 4:
-                    self.add(
-                        "VUE001",
-                        "high",
-                        2,
-                        path,
-                        line_for("nuxt"),
-                        f"nuxt {deps['nuxt']}: Nuxt 3 and earlier are EOL (Nuxt 3 EOL: 2026-07-31). Migrate to Nuxt 4",
-                    )
-                elif v < (4, 5, 1):
-                    self.add(
-                        "VUE006",
-                        "high",
-                        6,
-                        path,
-                        line_for("nuxt"),
-                        f"nuxt {deps['nuxt']}: versions below 4.5.1 lack server-side RCE and related fixes. Upgrade to latest 4.x",
-                    )
-                elif v < (4, 6, 4):
-                    self.add(
-                        "VUE006",
-                        "medium",
-                        6,
-                        path,
-                        line_for("nuxt"),
-                        f"nuxt {deps['nuxt']}: may lack 4.6.3 / 4.6.4 security fixes. Check for the latest patch",
-                    )
+    def _check_vue_and_ecosystem_deps(self, deps: dict[str, str], path: str, line_for) -> None:
         if "vue" in deps:
             v = self.major_minor_patch(deps["vue"])
             if v and len(v) == 3 and (v[0] < 3 or (v[0] == 3 and v[1] < 5)):
@@ -176,6 +163,32 @@ class Checker:
                     f"@pinia/nuxt {deps['@pinia/nuxt']} requires pinia ^4.1.0 (found pinia {deps['pinia']})",
                 )
 
+    # ---------- package.json ----------
+    def check_package(self):
+        path = os.path.join(self.root, "package.json")
+        if not os.path.isfile(path):
+            return
+        try:
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+            pkg = json.loads(text)
+            if not isinstance(pkg, dict):
+                raise ValueError("top-level value is not an object")
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError) as e:
+            raise ValueError(f"Failed to read package.json: {e}") from e
+        deps: dict[str, str] = {}
+        for k in ("dependencies", "devDependencies", "peerDependencies"):
+            section = pkg.get(k)
+            if isinstance(section, dict):
+                deps.update({dk: dv for dk, dv in section.items() if isinstance(dv, str)})
+
+        def line_for(name):
+            i = text.find(f'"{name}"')
+            return self.line_of(text, i) if i >= 0 else 1
+
+        self._check_nuxt_dep(deps, path, line_for)
+        self._check_vue_and_ecosystem_deps(deps, path, line_for)
+
     # ---------- nuxt.config ----------
     def check_nuxt_config(self):
         for name in ("nuxt.config.ts", "nuxt.config.js", "nuxt.config.mjs"):
@@ -183,8 +196,12 @@ class Checker:
             if not os.path.isfile(path):
                 continue
             self.is_nuxt = True
-            with open(path, encoding="utf-8") as f:
-                text = f.read()
+            try:
+                with open(path, encoding="utf-8") as f:
+                    text = f.read()
+            except (OSError, UnicodeDecodeError) as exc:
+                print(f"warning: skipping unreadable config {path}: {exc}", file=sys.stderr)
+                continue
             m = re.search(r"runtimeConfig\s*:\s*\{", text)
             if m:
                 block = self._brace_block(text, m.end() - 1)
@@ -230,7 +247,7 @@ class Checker:
                     return text[open_pos : i + 1]
         return text[open_pos:]
 
-    def _check_dedupe(self, path, text):
+    def _check_dedupe(self, path, text, offset: int = 0):
         for m in re.finditer(r"^(?!\s*(?://|\*))[^\n]*?\bdedupe\s*:\s*(true|false)\b", text, re.M):
             if "//" in m.group(0)[: m.group(0).rfind("dedupe")]:
                 continue
@@ -239,32 +256,43 @@ class Checker:
                 "medium",
                 2,
                 path,
-                self.line_of(text, m.start()),
+                offset + self.line_of(text, m.start()),
                 f"dedupe: {m.group(1)} was removed in Nuxt 4. Use 'cancel' instead of true, 'defer' instead of false",
             )
 
     # ---------- source files ----------
     def iter_files(self):
         count = 0
-        for dirpath, dirnames, filenames in os.walk(self.root):
-            dirnames[:] = [d for d in dirnames if d not in self.excludes]
+        root_resolved = Path(self.root).resolve()
+        for dirpath, dirnames, filenames in os.walk(root_resolved):
+            dirnames[:] = [d for d in dirnames if d not in self.excludes and not (Path(dirpath) / d).is_symlink()]
             for fn in sorted(filenames):
                 if (
                     os.path.splitext(fn)[1] in SOURCE_EXT
                     and not fn.startswith(("nuxt.config", "eslint.config", "vitest.config", "vite.config"))
                     and not fn.endswith(".d.ts")
                 ):
+                    cand = Path(dirpath) / fn
+                    try:
+                        resolved = cand.resolve()
+                    except (OSError, RuntimeError) as exc:
+                        print(f"warning: skipping unresolvable path {cand}: {exc}", file=sys.stderr)
+                        continue
+                    if not resolved.is_relative_to(root_resolved):
+                        print(f"warning: skipping symlink outside root: {cand}", file=sys.stderr)
+                        continue
                     count += 1
                     if count > self.max_files:
                         return
-                    yield os.path.join(dirpath, fn)
+                    yield str(resolved)
 
     def check_sources(self):
         for path in self.iter_files():
             try:
                 with open(path, encoding="utf-8") as f:
                     text = f.read()
-            except OSError, UnicodeDecodeError:
+            except (OSError, UnicodeDecodeError) as exc:
+                print(f"warning: skipping unreadable file {path}: {exc}", file=sys.stderr)
                 continue
             self.files_scanned += 1
             rel = os.path.relpath(path, self.root).replace(os.sep, "/")
@@ -350,11 +378,7 @@ class Checker:
 
     TOP_FETCH = re.compile(r"^(?!\s)[^\n]*?\bawait\s+\$fetch\s*[(<]", re.M)
 
-    def check_script(self, path, rel, body, offset, setup, sfc):
-        def ln(pos):
-            return offset + self.line_of(body, pos)
-
-        in_server = rel.startswith("server/") or "/server/" in rel
+    def _check_nuxt_ssr_and_middleware(self, path, rel, body, ln, setup, sfc, in_server) -> None:
         in_state_dir = re.search(r"(^|/)(composables|utils|stores|store)/", rel) is not None
         is_middleware = re.search(r"(^|/)middleware/", rel) is not None and not in_server
 
@@ -402,6 +426,7 @@ class Checker:
                         f"{m.group(2)}() in middleware is not returned. Without return, navigation will not stop",
                     )
 
+    def _check_reactivity_and_router(self, path, body, ln) -> None:
         # VUE107 next() in navigation guards
         for m in re.finditer(
             r"\b(beforeEach|beforeResolve|beforeEnter|beforeRouteEnter|beforeRouteUpdate|beforeRouteLeave)\s*[(:]\s*(?:async\s*)?(?:function\s*)?\(?\s*\w+\s*,\s*\w+\s*,\s*next\b",
@@ -453,6 +478,7 @@ class Checker:
                 "Destructuring reactive() breaks reactivity. Use ref or toRefs",
             )
 
+    def _check_nuxt4_migrations(self, path, body, ln, offset: int) -> None:
         # VUE110 Nuxt 3 style checks
         if self.is_nuxt and re.search(r"\buse(Lazy)?(Fetch|AsyncData)\b", body):
             for m in re.finditer(r"\.value\s*[!=]==\s*null\b", body):
@@ -474,17 +500,7 @@ class Checker:
                     "In Nuxt 4, pending is true only when status === 'pending'. Branch on status instead",
                 )
         if self.is_nuxt:
-            for m in re.finditer(r"^(?!\s*(?://|\*))[^\n]*?\bdedupe\s*:\s*(true|false)\b", body, re.M):
-                if "//" in m.group(0)[: m.group(0).rfind("dedupe")]:
-                    continue
-                self.add(
-                    "VUE111",
-                    "medium",
-                    2,
-                    path,
-                    ln(m.start()),
-                    f"dedupe: {m.group(1)} was removed in Nuxt 4. Use 'cancel' instead of true, 'defer' instead of false",
-                )
+            self._check_dedupe(path, body, offset)
 
         # VUE112 Legacy createError property names
         for m in re.finditer(r"createError\s*\(\s*\{[^}]*\b(statusCode|statusMessage)\b", body, re.S):
@@ -497,13 +513,17 @@ class Checker:
                 f"createError property {m.group(1)} is legacy. Use status / statusText in Nuxt 4 (required with nuxt/server)",
             )
 
+    def _check_setup_and_mixins(self, path, body, ln, setup, sfc) -> None:
         # VUE114 mixins (including defineComponent in .ts)
         if not sfc:
             for m in re.finditer(r"\bmixins\s*:\s*\[", body):
                 self.add("VUE114", "low", 29, path, ln(m.start()), "mixins: replace with composables in Vue 3")
+            return
 
         # VUE115 / VUE116 Top-level browser APIs / setInterval in setup
-        if sfc and setup and self.is_nuxt:
+        if not setup:
+            return
+        if self.is_nuxt:
             for m in re.finditer(
                 r"^(?!\s)(?!//)(?!if\s*\(\s*import\.meta\.client)[^\n]*\b(window\.|document\.|localStorage|sessionStorage|navigator\.)",
                 body,
@@ -517,17 +537,17 @@ class Checker:
                     ln(m.start()),
                     f"Top-level {m.group(1).rstrip('.')} in setup: unavailable during SSR. Move inside onMounted or use useCookie, etc.",
                 )
-        if sfc and setup:
-            for m in re.finditer(r"^(?!\s)[^\n]*\bsetInterval\s*\(", body, re.M):
-                self.add(
-                    "VUE116",
-                    "medium",
-                    49,
-                    path,
-                    ln(m.start()),
-                    "Top-level setInterval in setup: never stops during SSR. Start in onMounted and clear in onUnmounted",
-                )
+        for m in re.finditer(r"^(?!\s)[^\n]*\bsetInterval\s*\(", body, re.M):
+            self.add(
+                "VUE116",
+                "medium",
+                49,
+                path,
+                ln(m.start()),
+                "Top-level setInterval in setup: never stops during SSR. Start in onMounted and clear in onUnmounted",
+            )
 
+    def _check_server_and_env(self, path, rel, body, ln, in_server) -> None:
         # VUE119 Unvalidated readBody on server
         if in_server:
             for m in re.finditer(r"\breadBody\s*[(<]", body):
@@ -539,9 +559,10 @@ class Checker:
                     ln(m.start()),
                     "readBody value may be unvalidated. Use readValidatedBody with a schema",
                 )
+            return
 
         # VUE122 process.env in app code (Nuxt)
-        if self.is_nuxt and not in_server and not rel.startswith(("scripts/", "test/", "tests/")):
+        if self.is_nuxt and not rel.startswith(("scripts/", "test/", "tests/")):
             for m in re.finditer(r"\bprocess\.env\.\w+", body):
                 self.add(
                     "VUE122",
@@ -551,6 +572,17 @@ class Checker:
                     ln(m.start()),
                     f"{m.group(0)} in app code: inlined at build time or undefined on client. Use useRuntimeConfig()",
                 )
+
+    def check_script(self, path, rel, body, offset, setup, sfc):
+        def ln(pos):
+            return offset + self.line_of(body, pos)
+
+        in_server = rel.startswith("server/") or "/server/" in rel
+        self._check_nuxt_ssr_and_middleware(path, rel, body, ln, setup, sfc, in_server)
+        self._check_reactivity_and_router(path, body, ln)
+        self._check_nuxt4_migrations(path, body, ln, offset)
+        self._check_setup_and_mixins(path, body, ln, setup, sfc)
+        self._check_server_and_env(path, rel, body, ln, in_server)
 
     def run(self):
         self.check_package()
@@ -592,7 +624,7 @@ def main(argv=None):
     checker = Checker(root, DEFAULT_EXCLUDES | set(args.exclude), args.max_files)
     try:
         findings = checker.run()
-    except SystemExit as e:
+    except (ValueError, SystemExit) as e:
         print(f"Error: {e}", file=sys.stderr)
         return 2
     th = SEVERITIES.index(args.min_severity)

@@ -229,7 +229,7 @@ def call_name(node: ast.Call) -> str:
     return dotted(node.func)
 
 
-def is_star(node: ast.AST | None) -> bool:
+def contains_wildcard(node: ast.AST | None) -> bool:
     return isinstance(node, (ast.List, ast.Tuple, ast.Set)) and any(
         isinstance(e, ast.Constant) and e.value == "*" for e in node.elts
     )
@@ -240,8 +240,8 @@ class Checker(ast.NodeVisitor):
         self.path = path
         self.lines = source.splitlines()
         self.findings: list[Finding] = []
-        self.async_depth: list[bool] = []  # Tracks whether each nested function scope is async
-        self.fastapi_httpexception = False
+        self.async_scope_stack: list[bool] = []  # Tracks whether each nested function scope is async
+        self.imports_fastapi_http_exception = False
         self.fastapi_names: set[str] = set()  # Names imported from fastapi.* (official dependency classes)
         self.depends_target: dict[ast.AST, ast.AST] = {}  # Depends() node -> target type annotation
         self.parents: dict[ast.AST, ast.AST] = {}
@@ -283,7 +283,7 @@ class Checker(ast.NodeVisitor):
 
     @property
     def in_async(self) -> bool:
-        return bool(self.async_depth) and self.async_depth[-1]
+        return bool(self.async_scope_stack) and self.async_scope_stack[-1]
 
     # ---- Imports ----
     def visit_Import(self, node: ast.Import) -> None:
@@ -300,7 +300,7 @@ class Checker(ast.NodeVisitor):
         if mod == "fastapi" or mod.startswith("fastapi."):
             self.fastapi_names |= {a.asname or a.name for a in node.names}
         if mod == "fastapi" and "HTTPException" in names:
-            self.fastapi_httpexception = True
+            self.imports_fastapi_http_exception = True
         if mod == "pydantic" and "RootModel" in names:
             self.add(node, "FA009")
         if names & {"ORJSONResponse", "UJSONResponse"}:
@@ -321,9 +321,9 @@ class Checker(ast.NodeVisitor):
         self._check_defaults(node)
         self._check_yield_dependency(node)
         self._check_startup_create_all(node)
-        self.async_depth.append(is_async)
+        self.async_scope_stack.append(is_async)
         self.generic_visit(node)
-        self.async_depth.pop()
+        self.async_scope_stack.pop()
 
     def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
         self._visit_func(node, False)
@@ -332,9 +332,9 @@ class Checker(ast.NodeVisitor):
         self._visit_func(node, True)
 
     def visit_Lambda(self, node: ast.Lambda) -> None:
-        self.async_depth.append(False)
+        self.async_scope_stack.append(False)
         self.generic_visit(node)
-        self.async_depth.pop()
+        self.async_scope_stack.pop()
 
     def _check_decorators(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
         for dec in node.decorator_list:
@@ -354,7 +354,7 @@ class Checker(ast.NodeVisitor):
             if (
                 name.endswith(".exception_handler")
                 and dec.args
-                and self.fastapi_httpexception
+                and self.imports_fastapi_http_exception
                 and dotted(dec.args[0]) == "HTTPException"
             ):
                 self.add(dec, "FA018")
@@ -388,7 +388,7 @@ class Checker(ast.NodeVisitor):
                         self.add(handler, "FA013")
 
     def _check_startup_create_all(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
-        is_startup = (
+        contains_wildcardtup = (
             node.name == "lifespan"
             or any(dotted(d).endswith("asynccontextmanager") for d in node.decorator_list)
             or any(
@@ -400,7 +400,7 @@ class Checker(ast.NodeVisitor):
                 for d in node.decorator_list
             )
         )
-        if not is_startup:
+        if not contains_wildcardtup:
             return
         for n in ast.walk(node):
             if isinstance(n, ast.Call) and call_name(n).endswith("create_all"):
@@ -426,63 +426,74 @@ class Checker(ast.NodeVisitor):
                     self.depends_target[e] = node.slice.elts[0]
         self.generic_visit(node)
 
+    def _check_async_call(self, node: ast.Call, name: str) -> None:
+        if name in BLOCKING_CALLS:
+            self.add(node, "FA001", name)
+        elif (
+            isinstance(node.func, ast.Attribute)
+            and node.func.attr in DB_METHODS
+            and not isinstance(self.parents.get(node), ast.Await)
+            and dotted(node.func.value).split(".")[-1].lower() in {"session", "db", "s", "conn", "connection"}
+        ):
+            self.add(node, "FA002", name)
+
+    def _check_fastapi_call(self, node: ast.Call, kwargs: dict[str, ast.expr]) -> None:
+        if "root_path" in kwargs:
+            self.add(node, "FA005")
+        sct = kwargs.get("strict_content_type")
+        if isinstance(sct, ast.Constant) and sct.value is False:
+            self.add(node, "FA014")
+
+    def _check_cors_middleware(self, node: ast.Call, kwargs: dict[str, ast.expr]) -> None:
+        if not (node.args and dotted(node.args[0]).endswith("CORSMiddleware")):
+            return
+        cred = kwargs.get("allow_credentials")
+        if (
+            isinstance(cred, ast.Constant)
+            and cred.value is True
+            and any(contains_wildcard(kwargs.get(k)) for k in ("allow_origins", "allow_methods", "allow_headers"))
+        ):
+            self.add(node, "FA012")
+
+    def _check_param_func(self, node: ast.Call, last: str, kwargs: dict[str, ast.expr]) -> None:
+        if node.args and isinstance(node.args[0], ast.Constant) and node.args[0].value is Ellipsis:
+            self.add(node, "FA007")
+        if "regex" in kwargs:
+            self.add(node, "FA023")
+        if last != "Field":
+            unknown = sorted(k for k in kwargs if k not in PARAM_KWARGS)
+            if unknown:
+                self.add(node, "FA022", ", ".join(unknown))
+
+    def _check_depends_call(self, node: ast.Call, kwargs: dict[str, ast.expr]) -> None:
+        if node.args or "dependency" in kwargs:
+            return
+        target = dotted(self.depends_target.get(node, ast.Constant(None))).split(".")[-1]
+        if target not in self.fastapi_names:  # Exclude official FastAPI classes like OAuth2PasswordRequestForm
+            self.add(node, "FA017", target or "")
+
     def visit_Call(self, node: ast.Call) -> None:
         name = call_name(node)
         last = name.split(".")[-1]
         kwargs = {kw.arg: kw.value for kw in node.keywords if kw.arg}
 
         if self.in_async:
-            if name in BLOCKING_CALLS:
-                self.add(node, "FA001", name)
-            elif (
-                isinstance(node.func, ast.Attribute)
-                and node.func.attr in DB_METHODS
-                and not isinstance(self.parents.get(node), ast.Await)
-                and dotted(node.func.value).split(".")[-1].lower() in {"session", "db", "s", "conn", "connection"}
-            ):
-                self.add(node, "FA002", name)
-
+            self._check_async_call(node, name)
         if last == "FastAPI":
-            if "root_path" in kwargs:
-                self.add(node, "FA005")
-            sct = kwargs.get("strict_content_type")
-            if isinstance(sct, ast.Constant) and sct.value is False:
-                self.add(node, "FA014")
-
-        if last == "add_middleware" and node.args and dotted(node.args[0]).endswith("CORSMiddleware"):
-            cred = kwargs.get("allow_credentials")
-            if (
-                isinstance(cred, ast.Constant)
-                and cred.value is True
-                and any(is_star(kwargs.get(k)) for k in ("allow_origins", "allow_methods", "allow_headers"))
-            ):
-                self.add(node, "FA012")
-
-        if last in {"ORJSONResponse", "UJSONResponse"}:
+            self._check_fastapi_call(node, kwargs)
+        elif last == "add_middleware":
+            self._check_cors_middleware(node, kwargs)
+        elif last in {"ORJSONResponse", "UJSONResponse"}:
             self.add(node, "FA004")
-
-        if last in PARAM_FUNCS:
-            if node.args and isinstance(node.args[0], ast.Constant) and node.args[0].value is Ellipsis:
-                self.add(node, "FA007")
-            if "regex" in kwargs:
-                self.add(node, "FA023")
-            if last != "Field":
-                unknown = sorted(k for k in kwargs if k not in PARAM_KWARGS)
-                if unknown:
-                    self.add(node, "FA022", ", ".join(unknown))
-
-        if last == "Depends" and not node.args and "dependency" not in kwargs:
-            target = dotted(self.depends_target.get(node, ast.Constant(None))).split(".")[-1]
-            if target not in self.fastapi_names:  # Exclude official FastAPI classes like OAuth2PasswordRequestForm
-                self.add(node, "FA017", target or "")
+        elif last in PARAM_FUNCS:
+            self._check_param_func(node, last, kwargs)
+        elif last == "Depends":
+            self._check_depends_call(node, kwargs)
 
         if name == "jwt.decode" and "algorithms" not in kwargs:
             self.add(node, "FA020")
-
-        for k in ("response_model_include", "response_model_exclude"):
-            if k in kwargs:
-                self.add(node, "FA021")
-                break
+        if "response_model_include" in kwargs or "response_model_exclude" in kwargs:
+            self.add(node, "FA021")
 
         self.generic_visit(node)
 
@@ -501,9 +512,9 @@ class Checker(ast.NodeVisitor):
                 and stmt.value.value is Ellipsis
             ):
                 self.add(stmt, "FA007")
-        self.async_depth.append(False)
+        self.async_scope_stack.append(False)
         self.generic_visit(node)
-        self.async_depth.pop()
+        self.async_scope_stack.pop()
 
     def visit_Assign(self, node: ast.Assign) -> None:
         self._check_secret(node, node.targets, node.value)
@@ -527,7 +538,7 @@ class Checker(ast.NodeVisitor):
                 self.add(node, "FA019", name)
 
 
-def iter_files(paths: list[str]) -> tuple[list[Path], list[str]]:
+def collect_files(paths: list[str]) -> tuple[list[Path], list[str]]:
     files: list[Path] = []
     missing: list[str] = []
     for p in paths:
@@ -537,10 +548,52 @@ def iter_files(paths: list[str]) -> tuple[list[Path], list[str]]:
         elif path.is_file():
             files.append(path)
         else:
+            root_resolved = path.resolve()
             for f in sorted(path.rglob("*.py")):
-                if not any(part in SKIP_DIRS for part in f.relative_to(path).parts):
-                    files.append(f)
+                if any(part in SKIP_DIRS for part in f.relative_to(path).parts):
+                    continue
+                try:
+                    resolved = f.resolve()
+                except (OSError, RuntimeError) as exc:
+                    print(f"warning: skipping unresolvable path {f}: {exc}", file=sys.stderr)
+                    continue
+                if not resolved.is_relative_to(root_resolved):
+                    print(f"warning: skipping symlink outside root: {f}", file=sys.stderr)
+                    continue
+                files.append(f)
     return files, missing
+
+
+def _scan_files(files: list[Path]) -> tuple[list[Finding], list[str]]:
+    findings: list[Finding] = []
+    errors: list[str] = []
+    for f in files:
+        try:
+            source = f.read_text(encoding="utf-8")
+            tree = ast.parse(source, filename=str(f))
+        except (OSError, SyntaxError, UnicodeDecodeError, ValueError) as e:
+            errors.append(f"{f}: unreadable ({e.__class__.__name__}: {e})")
+            continue
+        findings.extend(Checker(str(f), source).run(tree))
+    return findings, errors
+
+
+def _render_output(fmt: str, file_count: int, findings: list[Finding], errors: list[str]) -> None:
+    if fmt == "json":
+        print(
+            json.dumps(
+                {"files": file_count, "findings": [asdict(x) for x in findings], "errors": errors},
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        return
+    for x in findings:
+        print(f"{x.path}:{x.line}:{x.col}: {x.rule} [{x.severity}] (Item {x.item}) {x.message}")
+    counts = {s: sum(1 for x in findings if x.severity == s) for s in ("high", "medium", "low")}
+    print(f"-- {file_count} files, high={counts['high']} medium={counts['medium']} low={counts['low']}")
+    for e in errors:
+        print(f"error: {e}", file=sys.stderr)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -575,37 +628,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: unknown rule ID(s): {', '.join(sorted(unknown))} (use --list-rules)", file=sys.stderr)
         return 2
 
-    files, missing = iter_files(args.paths)
-    errors: list[str] = [f"path not found: {m}" for m in missing]
-    findings: list[Finding] = []
-    for f in files:
-        try:
-            source = f.read_text(encoding="utf-8")
-            tree = ast.parse(source, filename=str(f))
-        except (SyntaxError, UnicodeDecodeError) as e:
-            errors.append(f"{f}: unreadable ({e.__class__.__name__}: {e})")
-            continue
-        findings.extend(Checker(str(f), source).run(tree))
+    files, missing = collect_files(args.paths)
+    findings, scan_errors = _scan_files(files)
+    errors: list[str] = [f"path not found: {m}" for m in missing] + scan_errors
 
     threshold = SEVERITY_ORDER[args.min_severity]
     findings = [x for x in findings if x.rule not in ignore and SEVERITY_ORDER[x.severity] >= threshold]
     findings.sort(key=lambda x: (-SEVERITY_ORDER[x.severity], x.path, x.line, x.rule))
-
-    if args.format == "json":
-        print(
-            json.dumps(
-                {"files": len(files), "findings": [asdict(x) for x in findings], "errors": errors},
-                ensure_ascii=False,
-                indent=2,
-            )
-        )
-    else:
-        for x in findings:
-            print(f"{x.path}:{x.line}:{x.col}: {x.rule} [{x.severity}] (Item {x.item}) {x.message}")
-        counts = {s: sum(1 for x in findings if x.severity == s) for s in ("high", "medium", "low")}
-        print(f"-- {len(files)} files, high={counts['high']} medium={counts['medium']} low={counts['low']}")
-        for e in errors:
-            print(f"error: {e}", file=sys.stderr)
+    _render_output(args.format, len(files), findings, errors)
 
     if errors:
         return 2

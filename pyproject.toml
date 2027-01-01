@@ -32,8 +32,9 @@ select = [
   "UP",  # pyupgrade (Python 3.14 syntax modernization)
   "SIM", # flake8-simplify (resource/control-flow simplifications)
   "S",   # flake8-bandit (security checks)
-  "PT",  # flake8-pytest-style (pytest best practices)
-  "RUF", # Ruff-specific rules (unused noqa, etc.)
+  "PT",   # flake8-pytest-style (pytest best practices)
+  "RUF",  # Ruff-specific rules (unused noqa, etc.)
+  "C901", # mccabe (cyclomatic complexity)
 ]
 ignore = [
   "E501", # Line length: skill checker scripts contain dense regexes and diagnostic tables
@@ -42,6 +43,9 @@ ignore = [
   "S603", # subprocess without shell=True: hooks/CLI helpers safely pass arg lists (S602 stays enabled)
   "S607", # Partial executable path: CLI helpers resolve tools from PATH
 ]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**/*.py" = ["S101"]          # Allow assert in top-level test files

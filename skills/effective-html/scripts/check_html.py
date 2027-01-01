@@ -95,7 +95,7 @@ RULES: dict[str, tuple[str, str]] = {
     "FORM003": ("low", "Password input uses autocomplete=off (ignored by most browsers; use a proper token)"),
 }
 
-SEV_ORDER = {"high": 0, "medium": 1, "low": 2}
+SEVERITY_SORT_ORDER = {"high": 0, "medium": 1, "low": 2}
 OBSOLETE = {
     "center",
     "font",
@@ -161,18 +161,18 @@ class Checker(HTMLParser):
         self.main_count = 0
         self.last_heading = 0
         self.ids: dict[str, int] = {}
-        self.label_for: set[str] = set()
+        self.label_for_ids: set[str] = set()
         self.controls: list[tuple[int, str, dict, bool]] = []  # (line, tag, attrs, wrapped_in_label)
         self.label_depth = 0
         self.form_depth = 0
         self.first_body_img_seen = False
-        self.fetch_high = 0
-        self.in_script: dict | None = None
+        self.high_fetchpriority_count = 0
+        self.current_script: dict | None = None
         self.script_buf: list[str] = []
         # accessible-name tracking for button / a[href]
         self.name_stack: list[dict] = []
         self.csp_hashes: set[str] = set()
-        self.pending_inline: list[tuple[int, str, str]] = []  # (line, label, body) inline scripts without nonce
+        self.pending_inline_scripts: list[tuple[int, str, str]] = []  # (line, label, body) inline scripts without nonce
 
     # ---- helpers ----
     def add(self, rule: str, line: int, detail: str = ""):
@@ -185,12 +185,7 @@ class Checker(HTMLParser):
     def line(self) -> int:
         return self.getpos()[0]
 
-    # ---- parser callbacks ----
-    def handle_starttag(self, tag, attrs):
-        a = {k.lower(): (v if v is not None else "") for k, v in attrs}
-        ln = self.line
-        self._common_attr_checks(tag, a, ln)
-
+    def _update_document_section(self, tag: str, a: dict[str, str], ln: int) -> None:
         if tag == "html":
             self.has_html = True
             self.html_lang = a.get("lang")
@@ -202,10 +197,27 @@ class Checker(HTMLParser):
             if "onunload" in a:
                 self.add("PERF005", ln, "<body onunload>")
 
-        if self.in_head and tag not in ("head",) and not self.head_first_tag_seen:
+        if self.in_head and tag != "head" and not self.head_first_tag_seen:
             self.head_first_tag_seen = True
             if tag == "meta" and "charset" in a:
                 self.charset_ok = True
+
+    def _update_accessible_name(self, tag: str, a: dict[str, str]) -> None:
+        if not self.name_stack:
+            return
+        if (
+            (tag == "img" and a.get("alt", "").strip())
+            or (tag == "svg" and (a.get("aria-label") or a.get("aria-labelledby")))
+            or (tag == "title" and "svg" in self.stack)
+        ):
+            self.name_stack[-1]["named"] = True
+
+    # ---- parser callbacks ----
+    def handle_starttag(self, tag, attrs):
+        a = {k.lower(): (v if v is not None else "") for k, v in attrs}
+        ln = self.line
+        self._common_attr_checks(tag, a, ln)
+        self._update_document_section(tag, a, ln)
 
         handler = getattr(self, f"_start_{tag}", None)
         if handler:
@@ -220,14 +232,7 @@ class Checker(HTMLParser):
                 self.add("DOC006", ln, f"h{self.last_heading} -> h{lvl}")
             self.last_heading = lvl
 
-        # accessible name collection
-        if self.name_stack:
-            if tag == "img" and a.get("alt", "").strip():
-                self.name_stack[-1]["named"] = True
-            if tag == "svg" and (a.get("aria-label") or a.get("aria-labelledby")):
-                self.name_stack[-1]["named"] = True
-            if tag == "title" and "svg" in self.stack:
-                self.name_stack[-1]["named"] = True
+        self._update_accessible_name(tag, a)
 
         if tag not in VOID:
             self.stack.append(tag)
@@ -237,36 +242,41 @@ class Checker(HTMLParser):
         if tag not in VOID and self.stack and self.stack[-1] == tag:
             self.handle_endtag(tag)
 
-    def handle_endtag(self, tag):
-        if tag == "head":
-            self.in_head = False
-        if tag == "title":
-            self.in_title = False
-        if tag == "label":
-            self.label_depth = max(0, self.label_depth - 1)
-        if tag == "form":
-            self.form_depth = max(0, self.form_depth - 1)
-        if tag == "script" and self.in_script is not None:
-            self._end_script("".join(self.script_buf))
-            self.in_script = None
-            self.script_buf = []
+    def _close_name_stack_entry(self, tag: str) -> None:
         if tag in ("button", "a") and self.name_stack and self.name_stack[-1]["tag"] == tag:
             info = self.name_stack.pop()
             if not info["named"]:
                 self.add("A11Y009", info["line"], f"<{tag}>")
             elif self.name_stack:
                 self.name_stack[-1]["named"] = True
-        # pop stack up to matching tag
-        if tag in self.stack:
-            while self.stack:
-                t = self.stack.pop()
-                if t == tag:
-                    break
+
+    def _pop_tag_stack(self, tag: str) -> None:
+        if tag not in self.stack:
+            return
+        while self.stack:
+            if self.stack.pop() == tag:
+                break
+
+    def handle_endtag(self, tag):
+        if tag == "head":
+            self.in_head = False
+        elif tag == "title":
+            self.in_title = False
+        elif tag == "label":
+            self.label_depth = max(0, self.label_depth - 1)
+        elif tag == "form":
+            self.form_depth = max(0, self.form_depth - 1)
+        elif tag == "script" and self.current_script is not None:
+            self._end_script("".join(self.script_buf))
+            self.current_script = None
+            self.script_buf = []
+        self._close_name_stack_entry(tag)
+        self._pop_tag_stack(tag)
 
     def handle_data(self, data):
         if self.in_title:
             self.title_text = (self.title_text or "") + data
-        if self.in_script is not None:
+        if self.current_script is not None:
             self.script_buf.append(data)
         if self.name_stack and data.strip():
             self.name_stack[-1]["named"] = True
@@ -279,11 +289,11 @@ class Checker(HTMLParser):
         if name == "viewport":
             self.viewport_seen = True
             content = a.get("content", "").lower().replace(" ", "")
-            m = re.search(r"maximum-scale=([0-9.]+)", content)
+            m = re.search(r"maximum-scale=(\d+(?:\.\d+)?|\.\d+)", content)
             if "user-scalable=no" in content or "user-scalable=0" in content or (m and float(m.group(1)) < 2):
                 self.add("DOC004", ln, a.get("content", ""))
         if a.get("http-equiv", "").lower() == "content-security-policy":
-            self._check_csp(a.get("content", ""), ln, meta=True)
+            self._check_csp(a.get("content", ""), ln)
 
     def _start_title(self, a, ln):
         self.in_title = True
@@ -303,8 +313,8 @@ class Checker(HTMLParser):
         lazy = a.get("loading", "").lower() == "lazy"
         high = a.get("fetchpriority", "").lower() == "high"
         if high:
-            self.fetch_high += 1
-            if self.fetch_high == 3:
+            self.high_fetchpriority_count += 1
+            if self.high_fetchpriority_count == 3:
                 self.add("PERF002", ln)
         hint = " ".join([a.get("class", ""), a.get("id", ""), a.get("src", "")]).lower()
         decorative = bool(re.search(r"logo|icon|avatar|sprite|badge", hint)) or any(
@@ -346,14 +356,10 @@ class Checker(HTMLParser):
     def _start_script(self, a, ln):
         typ = a.get("type", "").lower()
         src = a.get("src")
-        self.in_script = {"line": ln, "attrs": a}
+        self.current_script = {"line": ln, "attrs": a}
         self.script_buf = []
         if src:
-            if is_cross_origin(src):
-                if "integrity" not in a:
-                    self.add("SEC004", ln, src[:80])
-                elif "crossorigin" not in a:
-                    self.add("SEC005", ln, src[:80])
+            self._check_sri(src, a, ln)
             if (
                 self.in_head
                 and "defer" not in a
@@ -366,13 +372,13 @@ class Checker(HTMLParser):
             self._check_http(src, ln)
 
     def _end_script(self, body: str):
-        info = self.in_script
+        info = self.current_script
         if info is None:
             return
         a = info["attrs"]
         typ = a.get("type", "").lower()
         if not a.get("src") and body.strip() and typ not in DATA_SCRIPT_TYPES and "nonce" not in a:
-            self.pending_inline.append(
+            self.pending_inline_scripts.append(
                 (info["line"], (typ or "classic") + ": " + body.strip()[:50].replace("\n", " "), body)
             )
         if not a.get("src") and typ not in DATA_SCRIPT_TYPES and typ != "speculationrules":
@@ -385,11 +391,8 @@ class Checker(HTMLParser):
     def _start_link(self, a, ln):
         rel = a.get("rel", "").lower().split()
         href = a.get("href")
-        if ("stylesheet" in rel or "modulepreload" in rel) and is_cross_origin(href):
-            if "integrity" not in a:
-                self.add("SEC004", ln, href[:80])
-            elif "crossorigin" not in a:
-                self.add("SEC005", ln, href[:80])
+        if "stylesheet" in rel or "modulepreload" in rel:
+            self._check_sri(href, a, ln)
         if "stylesheet" in rel or "preload" in rel or "icon" in rel:
             self._check_http(href, ln)
 
@@ -414,7 +417,7 @@ class Checker(HTMLParser):
     def _start_label(self, a, ln):
         self.label_depth += 1
         if a.get("for"):
-            self.label_for.add(a["for"])
+            self.label_for_ids.add(a["for"])
 
     def _start_input(self, a, ln):
         typ = a.get("type", "text").lower()
@@ -482,6 +485,14 @@ class Checker(HTMLParser):
         if srcset and re.search(r"\s\d+w\s*(,|$)", srcset) and "sizes" not in a:
             self.add("PERF006", ln)
 
+    def _check_sri(self, url: str | None, a: dict[str, str], ln: int) -> None:
+        if not url or not is_cross_origin(url):
+            return
+        if "integrity" not in a:
+            self.add("SEC004", ln, url[:80])
+        elif "crossorigin" not in a:
+            self.add("SEC005", ln, url[:80])
+
     def _check_http(self, url, ln):
         if (
             url
@@ -490,14 +501,13 @@ class Checker(HTMLParser):
         ):
             self.add("SEC010", ln, url[:80])
 
-    def _check_csp(self, policy: str, ln: int, meta: bool):
+    def _check_csp(self, policy: str, ln: int):
         for h in re.findall(r"'(sha(?:256|384|512)-[A-Za-z0-9+/=_-]+)'", policy):
             self.csp_hashes.add(h)
         p = policy.lower()
-        if meta:
-            bad = [d for d in ("frame-ancestors", "report-uri", "sandbox") if re.search(rf"(^|;)\s*{d}\b", p)]
-            if bad:
-                self.add("SEC008", ln, ", ".join(bad))
+        bad = [d for d in ("frame-ancestors", "report-uri", "sandbox") if re.search(rf"(^|;)\s*{d}\b", p)]
+        if bad:
+            self.add("SEC008", ln, ", ".join(bad))
         for directive in re.split(r";", p):
             parts = directive.split()
             if not parts or parts[0] not in ("script-src", "default-src", "script-src-elem", "script-src-attr"):
@@ -508,7 +518,7 @@ class Checker(HTMLParser):
             if "'unsafe-eval'" in parts:
                 self.add("SEC009", ln, f"{parts[0]} 'unsafe-eval'")
 
-    def _hash_allowed(self, body: str) -> bool:
+    def _is_hash_allowed(self, body: str) -> bool:
         if not self.csp_hashes:
             return False
         data = body.encode("utf-8")
@@ -518,26 +528,23 @@ class Checker(HTMLParser):
                 return True
         return False
 
-    # ---- finalize ----
-    def finish(self):
-        if self.in_script is not None:
-            self._end_script("".join(self.script_buf))
-        for ln, label, body in self.pending_inline:
-            if not self._hash_allowed(body):
-                self.add("SEC003", ln, label)
-        if self.has_html:
-            if not (self.html_lang or "").strip():
-                self.add("DOC001", 1)
-            if not self.charset_seen or not self.charset_ok:
-                self.add("DOC002", 1)
-            if not self.viewport_seen:
-                self.add("DOC003", 1)
-            if not (self.title_text or "").strip():
-                self.add("DOC009", 1)
+    def _check_document_metadata(self) -> None:
+        if not self.has_html:
+            return
+        if not (self.html_lang or "").strip():
+            self.add("DOC001", 1)
+        if not self.charset_seen or not self.charset_ok:
+            self.add("DOC002", 1)
+        if not self.viewport_seen:
+            self.add("DOC003", 1)
+        if not (self.title_text or "").strip():
+            self.add("DOC009", 1)
+
+    def _check_unlabeled_controls(self) -> None:
         for ln, tag, a, wrapped in self.controls:
             named = (
                 wrapped
-                or (a.get("id") and a["id"] in self.label_for)
+                or (a.get("id") and a["id"] in self.label_for_ids)
                 or a.get("aria-label", "").strip()
                 or a.get("aria-labelledby")
                 or a.get("title", "").strip()
@@ -545,6 +552,16 @@ class Checker(HTMLParser):
             )
             if not named:
                 self.add("A11Y005", ln, f'<{tag} name="{a.get("name", "")}">')
+
+    # ---- finalize ----
+    def finish(self):
+        if self.current_script is not None:
+            self._end_script("".join(self.script_buf))
+        for ln, label, body in self.pending_inline_scripts:
+            if not self._is_hash_allowed(body):
+                self.add("SEC003", ln, label)
+        self._check_document_metadata()
+        self._check_unlabeled_controls()
 
 
 def check_file(path: Path, ignore: set[str]) -> list[Finding]:
@@ -555,7 +572,7 @@ def check_file(path: Path, ignore: set[str]) -> list[Finding]:
     c.feed(text)
     c.close()
     c.finish()
-    return sorted(c.findings, key=lambda f: (f.file, f.line, SEV_ORDER[f.severity], f.rule))
+    return sorted(c.findings, key=lambda f: (f.file, f.line, SEVERITY_SORT_ORDER[f.severity], f.rule))
 
 
 def main(argv=None) -> int:

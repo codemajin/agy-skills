@@ -33,11 +33,13 @@ Exit codes: 0 = no findings at/above min-severity / 1 = findings detected / 2 = 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
 import sys
 from dataclasses import asdict, dataclass
+from pathlib import Path
 
 SEVERITIES = ["low", "medium", "high", "critical"]
 DEFAULT_EXCLUDES = {"node_modules", ".next", "out", "dist", "build", "coverage", ".git", ".vercel", ".turbo", "evals"}
@@ -166,8 +168,8 @@ class Checker:
         self.next_ver = None
         self._ts_major: int | None = None
         self.cache_components = False
-        self.uses_use_cache = []  # (path, line)
-        self.uses_unstable_cache = []
+        self.use_cache_locations = []  # (path, line)
+        self.unstable_cache_locations = []
 
     def add(self, rule, sev, item, path, line, msg):
         rel = os.path.relpath(path, self.root) if os.path.isabs(path) or os.path.exists(path) else path
@@ -180,7 +182,7 @@ class Checker:
     def next_at_least(self, *v) -> bool:
         return self.next_ver is not None and (self.next_ver == ("latest",) or self.next_ver >= v)
 
-    def v16(self, sev: str, msg: str):
+    def adjust_for_next16(self, sev: str, msg: str):
         """Next 16 breaking change: keep severity on 16+, downgrade as migration note on 15, low on <=14."""
         if self.next_ver is None or self.next_at_least(16, 0, 0):
             return sev, msg
@@ -188,76 +190,53 @@ class Checker:
         return (down if self.next_ver[0] == 15 else "low"), "(Required when migrating to Next 16) " + msg
 
     # ---------- package.json / lock ----------
-    def resolved_versions(self):
+    def load_locked_versions(self):
         """Return resolved versions from lockfile if present, else empty dict."""
         res = {}
         lock = os.path.join(self.root, "package-lock.json")
         if os.path.isfile(lock):
-            try:
+            with contextlib.suppress(OSError, ValueError):
                 with open(lock, encoding="utf-8") as f:
                     data = json.load(f)
-                for name in ("next", "react", "react-dom", "typescript"):
-                    v = data.get("packages", {}).get(f"node_modules/{name}", {}).get("version")
-                    if v:
-                        res[name] = v
-            except OSError, ValueError:
-                pass
+                packages = data.get("packages") if isinstance(data, dict) else None
+                if isinstance(packages, dict):
+                    for name in ("next", "react", "react-dom", "typescript"):
+                        entry = packages.get(f"node_modules/{name}")
+                        v = entry.get("version") if isinstance(entry, dict) else None
+                        if isinstance(v, str) and v:
+                            res[name] = v
         return res
 
-    def check_package(self):
-        path = os.path.join(self.root, "package.json")
-        if not os.path.isfile(path):
+    def _check_next_dep(self, deps, path, line_for, ver) -> None:
+        if "next" not in deps:
             return
-        try:
-            with open(path, encoding="utf-8") as f:
-                text = f.read()
-            pkg = json.loads(text)
-        except (OSError, ValueError) as e:
-            self.add("package-json-invalid", "medium", 1, path, 1, f"Unable to read package.json: {e}")
+        self.is_next = True
+        v, shown = ver("next")
+        self.next_ver = v
+        if not (v and len(v) == 3):
             return
-        deps = {**pkg.get("devDependencies", {}), **pkg.get("dependencies", {})}
-        locked = self.resolved_versions()
-
-        def line_for(name):
-            m = re.search(rf'"{re.escape(name)}"\s*:', text)
-            return self.ln(text, m.start()) if m else 1
-
-        def ver(name):
-            if name in locked:
-                return parse_version(locked[name]), f"{locked[name]} (lock)"
-            spec = deps.get(name)
-            label = (
-                " (package.json)"
-                if spec and re.fullmatch(r"\d+\.\d+\.\d+", spec.strip())
-                else " (package.json range lower bound)"
+        major = v[0]
+        if major <= 14:
+            self.add(
+                "next-eol",
+                "critical",
+                2,
+                path,
+                line_for("next"),
+                f"next {shown} is EOL (<=14) with no security fixes. Upgrade to >=15.5.29 or >=16.4.5",
             )
-            return parse_version(spec), (f"{spec}{label}" if spec else None)
+        elif major in NEXT_PATCHED and v < NEXT_PATCHED[major]:
+            need = ".".join(map(str, NEXT_PATCHED[major]))
+            self.add(
+                "next-vulnerable",
+                "critical",
+                2,
+                path,
+                line_for("next"),
+                f"next {shown} is below the security-patched baseline {need} (2026-10/11 RCE, cache leak, etc.). Upgrade immediately",
+            )
 
-        if "next" in deps:
-            self.is_next = True
-            v, shown = ver("next")
-            self.next_ver = v
-            if v and len(v) == 3:
-                major = v[0]
-                if major <= 14:
-                    self.add(
-                        "next-eol",
-                        "critical",
-                        2,
-                        path,
-                        line_for("next"),
-                        f"next {shown} is EOL (<=14) with no security fixes. Upgrade to >=15.5.29 or >=16.4.5",
-                    )
-                elif major in NEXT_PATCHED and v < NEXT_PATCHED[major]:
-                    need = ".".join(map(str, NEXT_PATCHED[major]))
-                    self.add(
-                        "next-vulnerable",
-                        "critical",
-                        2,
-                        path,
-                        line_for("next"),
-                        f"next {shown} is below the security-patched baseline {need} (2026-10/11 RCE, cache leak, etc.). Upgrade immediately",
-                    )
+    def _check_react_deps(self, deps, path, line_for, ver) -> None:
         for name in ("react", "react-dom"):
             if name not in deps:
                 continue
@@ -284,75 +263,131 @@ class Checker:
                     line_for(name),
                     f"{name} {shown} is below the RSC security-patched baseline {need} (Critical when using Server Components)",
                 )
-        for sname, cmd in pkg.get("scripts", {}).items():
+
+    @staticmethod
+    def _merge_package_deps(pkg: dict) -> dict[str, str]:
+        deps: dict[str, str] = {}
+        for key in ("devDependencies", "dependencies"):
+            section = pkg.get(key)
+            if isinstance(section, dict):
+                deps.update({k: v for k, v in section.items() if isinstance(v, str)})
+        return deps
+
+    def _check_package_scripts(self, pkg: dict, path: str, line_for) -> None:
+        scripts = pkg.get("scripts")
+        if not isinstance(scripts, dict):
+            return
+        for sname, cmd in scripts.items():
             if re.search(r"\bnext\s+lint\b", str(cmd)):
-                sev, msg = self.v16(
+                sev, msg = self.adjust_for_next16(
                     "medium",
                     f"next lint in scripts.{sname} was removed in Next 16 (use eslint .; codemod: next-lint-to-eslint-cli)",
                 )
                 self.add("next-lint-removed", sev, 67, path, line_for(sname), msg)
+
+    def check_package(self):
+        path = os.path.join(self.root, "package.json")
+        if not os.path.isfile(path):
+            return
+        try:
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+            pkg = json.loads(text)
+            if not isinstance(pkg, dict):
+                raise ValueError("top-level value is not an object")
+        except (OSError, ValueError) as e:
+            self.add("package-json-invalid", "medium", 1, path, 1, f"Unable to read package.json: {e}")
+            return
+        deps = self._merge_package_deps(pkg)
+        locked = self.load_locked_versions()
+
+        def line_for(name):
+            m = re.search(rf'"{re.escape(name)}"\s*:', text)
+            return self.ln(text, m.start()) if m else 1
+
+        def ver(name):
+            if name in locked:
+                return parse_version(locked[name]), f"{locked[name]} (lock)"
+            spec = deps.get(name)
+            label = (
+                " (package.json)"
+                if spec and re.fullmatch(r"\d+\.\d+\.\d+", spec.strip())
+                else " (package.json range lower bound)"
+            )
+            return parse_version(spec), (f"{spec}{label}" if spec else None)
+
+        self._check_next_dep(deps, path, line_for, ver)
+        self._check_react_deps(deps, path, line_for, ver)
+        self._check_package_scripts(pkg, path, line_for)
         ts, _ = ver("typescript") if "typescript" in deps else (None, None)
         self._ts_major = ts[0] if ts and len(ts) == 3 else None
 
     # ---------- next.config ----------
+    def _inspect_next_config(self, path: str, text: str) -> None:
+        if re.search(r"\bcacheComponents\s*:\s*true", text):
+            self.cache_components = True
+        for m in re.finditer(r"\b(serverRuntimeConfig|publicRuntimeConfig)\b", text):
+            sev, msg = self.adjust_for_next16(
+                "high",
+                f"{m.group(1)} was removed in Next 16. Replace with environment variables (after await connection() on the server)",
+            )
+            self.add("runtime-config-removed", sev, 3, path, self.ln(text, m.start()), msg)
+        for m in re.finditer(r"\beslint\s*:\s*\{", text):
+            sev, msg = self.adjust_for_next16(
+                "low", "The eslint option in next.config was removed in Next 16 (run ESLint CLI separately)"
+            )
+            self.add("next-config-eslint", sev, 67, path, self.ln(text, m.start()), msg)
+        for m in re.finditer(r"\b(dynamicIO|ppr)\s*:", text):
+            self.add(
+                "experimental-removed",
+                "medium",
+                49,
+                path,
+                self.ln(text, m.start()),
+                f"experimental.{m.group(1)} was removed in Next 16 (replaced by cacheComponents; requires decision due to behavioral changes)",
+            )
+        for m in re.finditer(r"\bdomains\s*:\s*\[", text):
+            self.add(
+                "images-domains",
+                "low",
+                62,
+                path,
+                self.ln(text, m.start()),
+                "images.domains is deprecated. Use remotePatterns with explicit protocol, hostname, and pathname",
+            )
+        for m in re.finditer(r"\b(dangerouslyAllowLocalIP|dangerouslyAllowSVG)\s*:\s*true", text):
+            self.add(
+                "images-dangerous",
+                "medium",
+                62,
+                path,
+                self.ln(text, m.start()),
+                f"images.{m.group(1)} is enabled. Confirm it is necessary with full awareness of SSRF / SVG parser risks",
+            )
+        m = re.search(r"\buseTypeScriptCli\s*:\s*false", text)
+        if m and self._ts_major is not None and self._ts_major >= 7:
+            self.add(
+                "ts7-api-checker",
+                "high",
+                5,
+                path,
+                self.ln(text, m.start()),
+                "Setting useTypeScriptCli: false with TypeScript 7 causes next build to fail",
+            )
+
     def check_next_config(self):
         for name in ("next.config.ts", "next.config.mjs", "next.config.js", "next.config.mts", "next.config.cjs"):
             path = os.path.join(self.root, name)
             if not os.path.isfile(path):
                 continue
             self.is_next = True
-            with open(path, encoding="utf-8", errors="replace") as f:
-                text = strip_comments(f.read())
-            if re.search(r"\bcacheComponents\s*:\s*true", text):
-                self.cache_components = True
-            for m in re.finditer(r"\b(serverRuntimeConfig|publicRuntimeConfig)\b", text):
-                sev, msg = self.v16(
-                    "high",
-                    f"{m.group(1)} was removed in Next 16. Replace with environment variables (after await connection() on the server)",
-                )
-                self.add("runtime-config-removed", sev, 3, path, self.ln(text, m.start()), msg)
-            for m in re.finditer(r"\beslint\s*:\s*\{", text):
-                sev, msg = self.v16(
-                    "low", "The eslint option in next.config was removed in Next 16 (run ESLint CLI separately)"
-                )
-                self.add("next-config-eslint", sev, 67, path, self.ln(text, m.start()), msg)
-            for m in re.finditer(r"\b(dynamicIO|ppr)\s*:", text):
-                self.add(
-                    "experimental-removed",
-                    "medium",
-                    49,
-                    path,
-                    self.ln(text, m.start()),
-                    f"experimental.{m.group(1)} was removed in Next 16 (replaced by cacheComponents; requires decision due to behavioral changes)",
-                )
-            for m in re.finditer(r"\bdomains\s*:\s*\[", text):
-                self.add(
-                    "images-domains",
-                    "low",
-                    62,
-                    path,
-                    self.ln(text, m.start()),
-                    "images.domains is deprecated. Use remotePatterns with explicit protocol, hostname, and pathname",
-                )
-            for m in re.finditer(r"\b(dangerouslyAllowLocalIP|dangerouslyAllowSVG)\s*:\s*true", text):
-                self.add(
-                    "images-dangerous",
-                    "medium",
-                    62,
-                    path,
-                    self.ln(text, m.start()),
-                    f"images.{m.group(1)} is enabled. Confirm it is necessary with full awareness of SSRF / SVG parser risks",
-                )
-            m = re.search(r"\buseTypeScriptCli\s*:\s*false", text)
-            if m and self._ts_major is not None and self._ts_major >= 7:
-                self.add(
-                    "ts7-api-checker",
-                    "high",
-                    5,
-                    path,
-                    self.ln(text, m.start()),
-                    "Setting useTypeScriptCli: false with TypeScript 7 causes next build to fail",
-                )
+            try:
+                with open(path, encoding="utf-8", errors="replace") as f:
+                    text = strip_comments(f.read())
+            except OSError as exc:
+                print(f"warning: skipping unreadable config {path}: {exc}", file=sys.stderr)
+                continue
+            self._inspect_next_config(path, text)
             break
 
     # ---------- .env ----------
@@ -363,13 +398,16 @@ class Checker:
             path = os.path.join(self.root, name)
             if not os.path.isfile(path):
                 continue
-            with open(path, encoding="utf-8", errors="replace") as f:
-                for i, line in enumerate(f, 1):
-                    m = re.match(r"\s*(NEXT_PUBLIC_[A-Z0-9_]+)\s*=", line)
-                    if m:
-                        self._secret_name(m.group(1), path, i)
+            try:
+                with open(path, encoding="utf-8", errors="replace") as f:
+                    for i, line in enumerate(f, 1):
+                        m = re.match(r"\s*(NEXT_PUBLIC_[A-Z0-9_]+)\s*=", line)
+                        if m:
+                            self._check_public_secret_name(m.group(1), path, i)
+            except OSError as exc:
+                print(f"warning: skipping unreadable env file {path}: {exc}", file=sys.stderr)
 
-    def _secret_name(self, var, path, line):
+    def _check_public_secret_name(self, var, path, line):
         rest = var[len("NEXT_PUBLIC_") :]
         if SECRET_OK.search(rest):
             return
@@ -395,14 +433,28 @@ class Checker:
     # ---------- files ----------
     def iter_files(self):
         count = 0
-        for dirpath, dirnames, filenames in os.walk(self.root):
-            dirnames[:] = [d for d in dirnames if d not in self.excludes and not d.startswith(".")]
+        root_resolved = Path(self.root).resolve()
+        for dirpath, dirnames, filenames in os.walk(root_resolved):
+            dirnames[:] = [
+                d
+                for d in dirnames
+                if d not in self.excludes and not d.startswith(".") and not (Path(dirpath) / d).is_symlink()
+            ]
             for f in sorted(filenames):
                 if os.path.splitext(f)[1] in SOURCE_EXT and not f.endswith(".d.ts"):
+                    cand = Path(dirpath) / f
+                    try:
+                        resolved = cand.resolve()
+                    except (OSError, RuntimeError) as exc:
+                        print(f"warning: skipping unresolvable path {cand}: {exc}", file=sys.stderr)
+                        continue
+                    if not resolved.is_relative_to(root_resolved):
+                        print(f"warning: skipping symlink outside root: {cand}", file=sys.stderr)
+                        continue
                     count += 1
                     if count > self.max_files:
                         return
-                    yield os.path.join(dirpath, f)
+                    yield str(resolved)
 
     def check_structure(self):
         if not self.is_next:
@@ -414,7 +466,7 @@ class Checker:
                     with open(path, encoding="utf-8", errors="replace") as f:
                         body = f.read()
                     edge = re.search(r"@vercel/edge|edge-config|runtime\s*:\s*['\"]edge|\bgeo\b|\bEdgeRuntime\b", body)
-                    sev, msg = self.v16(
+                    sev, msg = self.adjust_for_next16(
                         "medium",
                         "middleware is deprecated in Next 16. Migrate to proxy.ts (export function proxy, Node runtime only). "
                         "If it depends on edge-only features, keep middleware.ts and flag as a decision needed"
@@ -429,7 +481,7 @@ class Checker:
                     if os.path.basename(dirpath).startswith("@") and not any(
                         re.match(r"default\.(tsx|jsx|ts|js)$", f) for f in filenames
                     ):
-                        sev, msg = self.v16(
+                        sev, msg = self.adjust_for_next16(
                             "high", "Parallel route slot is missing default.js (fails next build in Next 16)"
                         )
                         self.add("slot-default-missing", sev, 3, dirpath, 1, msg)
@@ -439,12 +491,13 @@ class Checker:
             try:
                 with open(path, encoding="utf-8", errors="replace") as f:
                     raw = f.read()
-            except OSError:
+            except OSError as exc:
+                print(f"warning: skipping unreadable file {path}: {exc}", file=sys.stderr)
                 continue
             self.files_scanned += 1
             self.check_source(path, strip_comments(raw))
-        if self.uses_use_cache and self.uses_unstable_cache:
-            p, line = self.uses_unstable_cache[0]
+        if self.use_cache_locations and self.unstable_cache_locations:
+            p, line = self.unstable_cache_locations[0]
             self.add(
                 "use-cache-with-unstable-cache",
                 "medium",
@@ -455,16 +508,7 @@ class Checker:
                 "leaked cache across tenants on unpatched versions (2026-11 advisory). Separate code paths or consolidate on use cache",
             )
 
-    def check_source(self, path, text):
-        rel = os.path.relpath(path, self.root).replace(os.sep, "/")
-        base = os.path.basename(path)
-        stem = os.path.splitext(base)[0]
-        in_app = bool(re.match(r"(src/)?app/", rel))
-        is_client = has_directive(text, "use client")
-        is_server_file = has_directive(text, "use server")
-        is_jsx = path.endswith((".tsx", ".jsx")) or bool(re.search(r"<[A-Za-z][\w.]*[\s>/]", text))
-
-        # --- Boundaries ---
+    def _check_boundaries(self, path, base, stem, text, in_app, is_client, is_server_file) -> None:
         if self.is_next and in_app and not is_client and not is_server_file:
             m = HOOK_RE.search(text) or EVENT_RE.search(text)
             if m:
@@ -499,102 +543,106 @@ class Checker:
                         f"Reading process.env.{var} in a 'use client' file (undefined/empty on the client; keep secrets on the server and pass only needed values)",
                     )
         for m in re.finditer(r"process\.env\.(NEXT_PUBLIC_[A-Z0-9_]+)", text):
-            self._secret_name(m.group(1), path, self.ln(text, m.start()))
+            self._check_public_secret_name(m.group(1), path, self.ln(text, m.start()))
 
-        # --- Next 16 breaking changes ---
-        if self.is_next:
-            for m in re.finditer(r"\brevalidateTag\s*\(", text):
-                close = match_close(text, m.end() - 1, "(", ")")
-                args = text[m.end() : close]
-                depth, top_comma = 0, False
-                for ch in args:
-                    if ch in "([{":
-                        depth += 1
-                    elif ch in ")]}":
-                        depth -= 1
-                    elif ch == "," and depth == 0:
-                        top_comma = True
-                if not top_comma and args.strip():
-                    sev, msg = self.v16(
-                        "medium",
-                        "Single-argument revalidateTag is deprecated in Next 16. Use revalidateTag(tag, 'max'), or updateTag(tag) in a Server Action for read-your-writes",
-                    )
-                    self.add("revalidate-tag-one-arg", sev, 48, path, self.ln(text, m.start()), msg)
-            for m in re.finditer(r"(?<![\w.])(cookies|headers|draftMode)\s*\(\s*\)\s*\.", text):
-                before = text[max(0, m.start() - 12) : m.start()]
-                if "await" not in before and "use(" not in before:
-                    sev, msg = self.v16(
-                        "high",
-                        f"Calling {m.group(1)}() without await. Synchronous access was removed in Next 16 (use await {m.group(1)}())",
-                    )
-                    self.add("sync-request-api", sev, 3, path, self.ln(text, m.start()), msg)
-            if in_app and stem in ("page", "layout", "route", "default") and not is_client:
-                for m in re.finditer(r"(?<![\w.])(params|searchParams)\s*\.\s*[a-zA-Z_]\w*(?!\s*\()", text):
-                    before = text[max(0, m.start() - 30) : m.start()]
-                    if "await" in before or ".then" in text[m.start() : m.start() + 20]:
-                        continue
-                    sev, msg = self.v16(
-                        "medium",
-                        f"Possible synchronous property access on {m.group(1)}. In Next 16 it is a Promise (const {{ ... }} = await {m.group(1)})",
-                    )
-                    self.add("sync-params", sev, 3, path, self.ln(text, m.start()), msg)
-                    break
-            for m in re.finditer(r"<Image\b[^>]*?\spriority(\s|=|/|>)", text, re.S):
-                sev, msg = self.v16(
-                    "low",
-                    'next/image priority prop is deprecated in Next 16. Use preload, or loading="eager" / fetchPriority="high"',
+    @staticmethod
+    def _has_top_level_comma(args: str) -> bool:
+        depth = 0
+        for ch in args:
+            if ch in "([{":
+                depth += 1
+            elif ch in ")]}":
+                depth -= 1
+            elif ch == "," and depth == 0:
+                return True
+        return False
+
+    def _check_next16_breaking(self, path, stem, text, in_app, is_client) -> None:
+        if not self.is_next:
+            return
+        for m in re.finditer(r"\brevalidateTag\s*\(", text):
+            close = match_close(text, m.end() - 1, "(", ")")
+            args = text[m.end() : close]
+            if args.strip() and not self._has_top_level_comma(args):
+                sev, msg = self.adjust_for_next16(
+                    "medium",
+                    "Single-argument revalidateTag is deprecated in Next 16. Use revalidateTag(tag, 'max'), or updateTag(tag) in a Server Action for read-your-writes",
                 )
-                self.add("image-priority", sev, 63, path, self.ln(text, m.start()), msg)
-
-        # --- Cache Components ---
-        if self.is_next:
-            for m in re.finditer(r"\bunstable_cache\b", text):
-                self.uses_unstable_cache.append((path, self.ln(text, m.start())))
+                self.add("revalidate-tag-one-arg", sev, 48, path, self.ln(text, m.start()), msg)
+        for m in re.finditer(r"(?<![\w.])(cookies|headers|draftMode)\s*\(\s*\)\s*\.", text):
+            before = text[max(0, m.start() - 12) : m.start()]
+            if "await" not in before and "use(" not in before:
+                sev, msg = self.adjust_for_next16(
+                    "high",
+                    f"Calling {m.group(1)}() without await. Synchronous access was removed in Next 16 (use await {m.group(1)}())",
+                )
+                self.add("sync-request-api", sev, 3, path, self.ln(text, m.start()), msg)
+        if in_app and stem in ("page", "layout", "route", "default") and not is_client:
+            for m in re.finditer(r"(?<![\w.])(params|searchParams)\s*\.\s*[a-zA-Z_]\w*(?!\s*\()", text):
+                before = text[max(0, m.start() - 30) : m.start()]
+                if "await" in before or ".then" in text[m.start() : m.start() + 20]:
+                    continue
+                sev, msg = self.adjust_for_next16(
+                    "medium",
+                    f"Possible synchronous property access on {m.group(1)}. In Next 16 it is a Promise (const {{ ... }} = await {m.group(1)})",
+                )
+                self.add("sync-params", sev, 3, path, self.ln(text, m.start()), msg)
                 break
-            file_level_cache = has_directive(text, "use cache")
-            for m in re.finditer(r"(['\"])use cache\1", text):
-                self.uses_use_cache.append((path, self.ln(text, m.start())))
-                if file_level_cache and m.start() < 20:
-                    body, start = text, 0
-                else:
-                    open_pos = text.rfind("{", 0, m.start())
-                    if open_pos == -1:
-                        continue
-                    body = text[open_pos : match_close(text, open_pos) + 1]
-                    start = open_pos
-                rm = re.search(r"(?<![\w.])(cookies|headers)\s*\(", body)
-                if rm:
-                    self.add(
-                        "runtime-api-in-use-cache",
-                        "high",
-                        46,
-                        path,
-                        self.ln(text, start + rm.start()),
-                        f"Calling {rm.group(1)}() inside 'use cache' (causes an error). Read it outside and pass values as arguments, or use 'use cache: private'",
-                    )
-                if not re.search(r"\bcacheLife\s*\(", body):
-                    self.add(
-                        "use-cache-no-cachelife",
-                        "medium",
-                        45,
-                        path,
-                        self.ln(text, m.start()),
-                        "'use cache' is missing cacheLife (falls back to the default profile). Specify an explicit lifetime",
-                    )
-            if self.cache_components and in_app:
-                for m in re.finditer(
-                    r"export\s+const\s+(dynamic|revalidate|fetchCache|dynamicParams|runtime)\s*=", text
-                ):
-                    self.add(
-                        "segment-config-with-cache-components",
-                        "high",
-                        49,
-                        path,
-                        self.ln(text, m.start()),
-                        f"export const {m.group(1)} is incompatible with cacheComponents (build error). Replace with use cache / cacheLife / Suspense",
-                    )
+        for m in re.finditer(r"<Image\b[^>]*?\spriority(\s|=|/|>)", text, re.S):
+            sev, msg = self.adjust_for_next16(
+                "low",
+                'next/image priority prop is deprecated in Next 16. Use preload, or loading="eager" / fetchPriority="high"',
+            )
+            self.add("image-priority", sev, 63, path, self.ln(text, m.start()), msg)
 
-        # --- Server Actions ---
+    def _check_cache_components(self, path, text, in_app) -> None:
+        if not self.is_next:
+            return
+        for m in re.finditer(r"\bunstable_cache\b", text):
+            self.unstable_cache_locations.append((path, self.ln(text, m.start())))
+            break
+        file_level_cache = has_directive(text, "use cache")
+        for m in re.finditer(r"(['\"])use cache\1", text):
+            self.use_cache_locations.append((path, self.ln(text, m.start())))
+            if file_level_cache and m.start() < 20:
+                body, start = text, 0
+            else:
+                open_pos = text.rfind("{", 0, m.start())
+                if open_pos == -1:
+                    continue
+                body = text[open_pos : match_close(text, open_pos) + 1]
+                start = open_pos
+            rm = re.search(r"(?<![\w.])(cookies|headers)\s*\(", body)
+            if rm:
+                self.add(
+                    "runtime-api-in-use-cache",
+                    "high",
+                    46,
+                    path,
+                    self.ln(text, start + rm.start()),
+                    f"Calling {rm.group(1)}() inside 'use cache' (causes an error). Read it outside and pass values as arguments, or use 'use cache: private'",
+                )
+            if not re.search(r"\bcacheLife\s*\(", body):
+                self.add(
+                    "use-cache-no-cachelife",
+                    "medium",
+                    45,
+                    path,
+                    self.ln(text, m.start()),
+                    "'use cache' is missing cacheLife (falls back to the default profile). Specify an explicit lifetime",
+                )
+        if self.cache_components and in_app:
+            for m in re.finditer(r"export\s+const\s+(dynamic|revalidate|fetchCache|dynamicParams|runtime)\s*=", text):
+                self.add(
+                    "segment-config-with-cache-components",
+                    "high",
+                    49,
+                    path,
+                    self.ln(text, m.start()),
+                    f"export const {m.group(1)} is incompatible with cacheComponents (build error). Replace with use cache / cacheLife / Suspense",
+                )
+
+    def _check_server_actions(self, path, text, is_server_file) -> None:
         if is_server_file:
             for m in re.finditer(r"export\s+(?:default\s+)?async\s+function\s+(\w+)\s*\(", text):
                 open_pos = text.find("{", match_close(text, m.end() - 1, "(", ")"))
@@ -619,23 +667,23 @@ class Checker:
                         )
                         + "Call verifySession and check resource ownership inside the action",
                     )
-        else:
-            for m in re.finditer(r"(['\"])use server\1", text):
-                open_pos = text.rfind("{", 0, m.start())
-                if open_pos == -1:
-                    continue
-                body = text[open_pos : match_close(text, open_pos) + 1]
-                if not AUTH_RE.search(body):
-                    self.add(
-                        "action-no-auth",
-                        "medium",
-                        56,
-                        path,
-                        self.ln(text, m.start()),
-                        "No auth/authorization call found in inline Server Action. Page-level checks do not protect the action",
-                    )
+            return
+        for m in re.finditer(r"(['\"])use server\1", text):
+            open_pos = text.rfind("{", 0, m.start())
+            if open_pos == -1:
+                continue
+            body = text[open_pos : match_close(text, open_pos) + 1]
+            if not AUTH_RE.search(body):
+                self.add(
+                    "action-no-auth",
+                    "medium",
+                    56,
+                    path,
+                    self.ln(text, m.start()),
+                    "No auth/authorization call found in inline Server Action. Page-level checks do not protect the action",
+                )
 
-        # --- error.js ---
+    def _check_error_and_xss(self, path, base, stem, text, in_app, is_client) -> None:
         if self.is_next and in_app and stem in ("error", "global-error"):
             if not is_client:
                 self.add(
@@ -656,7 +704,6 @@ class Checker:
                     "In Next 16.3+, retry (refetches and re-renders) is recommended over reset (which does not refetch)",
                 )
 
-        # --- XSS ---
         for m in re.finditer(r"dangerouslySetInnerHTML", text):
             self.add(
                 "dangerously-set-inner-html",
@@ -676,10 +723,7 @@ class Checker:
                 "Uses a javascript: URL. React 19 throws on these. Replace with an event handler",
             )
 
-        if not is_jsx and not HOOK_RE.search(text):
-            return
-
-        # --- React ---
+    def _check_react_effects(self, path, text) -> None:
         for m in re.finditer(r"\buseEffect\s*\(\s*(?:async\s*)?\(\s*\)\s*=>\s*\{", text):
             open_pos = m.end() - 1
             close = match_close(text, open_pos)
@@ -709,6 +753,8 @@ class Checker:
                     self.ln(text, m.start()),
                     "Fetching in an Effect without cleanup. Stale responses can overwrite newer results (use AbortController or an ignore flag)",
                 )
+
+    def _check_react_patterns(self, path, text, is_jsx) -> None:
         for m in re.finditer(r"\.map\s*\(\s*\(?\s*\w+\s*,\s*(\w+)\s*\)?\s*=>", text):
             idx = m.group(1)
             seg = text[m.end() : m.end() + 400]
@@ -782,6 +828,25 @@ class Checker:
                 "Use suppressHydrationWarning only on a single element with an unavoidable mismatch (e.g., timestamps). Verify the root cause was addressed",
             )
 
+    def check_source(self, path, text):
+        rel = os.path.relpath(path, self.root).replace(os.sep, "/")
+        base = os.path.basename(path)
+        stem = os.path.splitext(base)[0]
+        in_app = bool(re.match(r"(src/)?app/", rel))
+        is_client = has_directive(text, "use client")
+        is_server_file = has_directive(text, "use server")
+        is_jsx = path.endswith((".tsx", ".jsx")) or bool(re.search(r"<[A-Za-z][\w.]*[\s>/]", text))
+
+        self._check_boundaries(path, base, stem, text, in_app, is_client, is_server_file)
+        self._check_next16_breaking(path, stem, text, in_app, is_client)
+        self._check_cache_components(path, text, in_app)
+        self._check_server_actions(path, text, is_server_file)
+        self._check_error_and_xss(path, base, stem, text, in_app, is_client)
+        if not is_jsx and not HOOK_RE.search(text):
+            return
+        self._check_react_effects(path, text)
+        self._check_react_patterns(path, text, is_jsx)
+
     def run(self):
         self.check_package()
         self.check_next_config()
@@ -792,6 +857,32 @@ class Checker:
         order = {s: i for i, s in enumerate(SEVERITIES)}
         self.findings.sort(key=lambda f: (-order[f.severity], f.file, f.line))
         return self.findings
+
+
+def _render_output(fmt: str, root: str, checker: Checker, shown: list[Finding], summary: dict[str, int]) -> None:
+    if fmt == "json":
+        print(
+            json.dumps(
+                {
+                    "target": root,
+                    "next": checker.is_next,
+                    "cacheComponents": checker.cache_components,
+                    "files_scanned": checker.files_scanned,
+                    "summary": summary,
+                    "findings": [asdict(f) for f in shown],
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        return
+    kind = "Next.js" if checker.is_next else "React"
+    print(f"check_react: {root} ({kind}, cacheComponents={checker.cache_components}, {checker.files_scanned} files)")
+    for f in shown:
+        print(f"[{f.severity.upper()}] Item {f.item} {f.rule} {f.file}:{f.line}\n    {f.message}")
+    print("Total: " + ", ".join(f"{k} {v}" for k, v in summary.items()))
+    if not shown:
+        print("No findings (heuristic scan only; manual review with the checklist is still required)")
 
 
 def main(argv=None):
@@ -819,37 +910,13 @@ def main(argv=None):
     checker = Checker(root, DEFAULT_EXCLUDES | set(args.exclude), args.max_files)
     try:
         findings = checker.run()
-    except Exception as e:
+    except OSError as e:
         print(f"error: failed during scan: {e}", file=sys.stderr)
         return 2
     min_i = SEVERITIES.index(args.min_severity)
     shown = [f for f in findings if SEVERITIES.index(f.severity) >= min_i]
     summary = {s: sum(1 for f in shown if f.severity == s) for s in reversed(SEVERITIES)}
-    if args.format == "json":
-        print(
-            json.dumps(
-                {
-                    "target": root,
-                    "next": checker.is_next,
-                    "cacheComponents": checker.cache_components,
-                    "files_scanned": checker.files_scanned,
-                    "summary": summary,
-                    "findings": [asdict(f) for f in shown],
-                },
-                ensure_ascii=False,
-                indent=2,
-            )
-        )
-    else:
-        kind = "Next.js" if checker.is_next else "React"
-        print(
-            f"check_react: {root} ({kind}, cacheComponents={checker.cache_components}, {checker.files_scanned} files)"
-        )
-        for f in shown:
-            print(f"[{f.severity.upper()}] Item {f.item} {f.rule} {f.file}:{f.line}\n    {f.message}")
-        print("Total: " + ", ".join(f"{k} {v}" for k, v in summary.items()))
-        if not shown:
-            print("No findings (heuristic scan only; manual review with the checklist is still required)")
+    _render_output(args.format, root, checker, shown, summary)
     return 1 if shown else 0
 
 

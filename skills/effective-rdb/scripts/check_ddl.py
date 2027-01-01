@@ -122,6 +122,7 @@ RULES = {
 
 MONEY_NAME = re.compile(r"(amount|price|total|cost|fee|balance|salary|subtotal|tax|payment|charge)", re.I)
 FLOAT_TYPE = re.compile(r"^(float|double|real|double\s+precision|float4|float8)\b", re.I)
+DOLLAR_TAG = re.compile(r"\$[A-Za-z_]*\$")
 
 
 @dataclass
@@ -152,7 +153,7 @@ def strip_comments(sql: str) -> str:
             out.append(re.sub(r"[^\n]", " ", sql[i:j]))
             i = j
         elif c == "$":
-            m = re.match(r"\$[A-Za-z_]*\$", sql[i:])
+            m = DOLLAR_TAG.match(sql, i)
             if m:
                 tag = m.group(0)
                 j = sql.find(tag, i + len(tag))
@@ -232,7 +233,7 @@ class Checker:
         self.rls_enabled = {}  # table -> (file, line)
         self.rls_forced = set()
         self.timeout_reported = set()
-        self.nn_checks = set()  # (table, col): CHECK (col IS NOT NULL) already added
+        self.not_null_checks = set()  # (table, col): CHECK (col IS NOT NULL) already added
 
     def add(self, rule, file, line, table, evidence):
         sev, dialects, msg = RULES[rule]
@@ -240,6 +241,66 @@ class Checker:
             return
         ev = re.sub(r"\s+", " ", evidence).strip()[:160]
         self.findings.append(Finding(rule, sev, file, line, table, msg, ev))
+
+    @staticmethod
+    def _find_matching_paren(stmt: str, start: int) -> int:
+        depth = 0
+        for i in range(start, len(stmt)):
+            if stmt[i] == "(":
+                depth += 1
+            elif stmt[i] == ")":
+                depth -= 1
+                if depth == 0:
+                    return i
+        return len(stmt)
+
+    def _record_fk(
+        self, info: dict, cols: list[str], file: str, item_line: int, table: str, item: str, clause: str
+    ) -> None:
+        info["fks"].append((cols, item_line, item))
+        if not re.search(r"on\s+delete", clause, re.I):
+            self.add("FK002", file, item_line, table, item)
+
+    def _handle_table_constraint(self, item: str, low: str, table: str, file: str, item_line: int, info: dict) -> bool:
+        """Handle table-level constraints/indexes; return True if item was a constraint/index."""
+        tm = re.match(r"(?:constraint\s+\S+\s+)?primary\s+key\s*\(([^)]*)\)", item, re.I)
+        if tm:
+            info["pk_lead"] = cols_of(tm.group(1))
+            return True
+        tm = re.match(r"(?:constraint\s+\S+\s+)?unique\s*(?:nulls\s+(?:not\s+)?distinct\s*)?\(([^)]*)\)", item, re.I)
+        if tm:
+            info["uniques"].append(cols_of(tm.group(1)))
+            return True
+        tm = re.match(r"(?:constraint\s+\S+\s+)?foreign\s+key\s*\(([^)]*)\)\s*references\s+" + NAME, item, re.I)
+        if tm:
+            self._record_fk(info, cols_of(tm.group(1)), file, item_line, table, item, item)
+            return True
+        if re.match(
+            r"(constraint|check|exclude|index|key|unique\s+(index|key)|fulltext|spatial|period\s+for|like)\b", low
+        ):
+            if re.match(r"(index|key)\b", low):  # MySQL inline INDEX/KEY
+                km = re.search(r"\(([^)]*)\)", item)
+                if km:
+                    self.indexes.append((table, cols_of(km.group(1))))
+            return True
+        return False
+
+    def _handle_column_def(self, item: str, table: str, file: str, item_line: int, info: dict) -> None:
+        """Parse a column definition and update table info."""
+        cm = re.match(r'([`"\[]?[\w$]+[`"\]]?)\s+(.*)$', item, re.S)
+        if not cm:
+            return
+        col, rest = ident(cm.group(1)), cm.group(2).strip()
+        info["cols"][col] = (rest, item_line)
+        self.check_column_type(col, rest, file, item_line, table, item)
+        if re.search(r"\bprimary\s+key\b", rest, re.I):
+            info["pk_lead"] = [col]
+            if re.match(r"(int|integer|int4|serial|mediumint|smallint)\b", rest, re.I):
+                self.add("TYPE010", file, item_line, table, item)
+        if re.search(r"\bunique\b", rest, re.I):
+            info["uniques"].append([col])
+        if re.search(r"\breferences\s+" + NAME, rest, re.I):
+            self._record_fk(info, [col], file, item_line, table, item, rest)
 
     # ---- CREATE TABLE ----
     def check_create_table(self, stmt, file, line_of):
@@ -255,68 +316,16 @@ class Checker:
         table = ident(m.group(1))
         self.created_tables.add(table)
         start = m.end() - 1
-        depth, end = 0, len(stmt)
-        for i in range(start, len(stmt)):
-            if stmt[i] == "(":
-                depth += 1
-            elif stmt[i] == ")":
-                depth -= 1
-                if depth == 0:
-                    end = i
-                    break
+        end = self._find_matching_paren(stmt, start)
         body, tail = stmt[start + 1 : end], stmt[end + 1 :]
         line = line_of(0)
         info = {"pk_lead": [], "fks": [], "cols": {}, "line": line, "file": file, "uniques": []}
-        has_pk = False
         for item in split_top_level(body):
-            low = item.lower()
             item_line = line_of(stmt.find(item)) if stmt.find(item) >= 0 else line
-            tm = re.match(r"(?:constraint\s+\S+\s+)?primary\s+key\s*\(([^)]*)\)", item, re.I)
-            if tm:
-                has_pk = True
-                info["pk_lead"] = cols_of(tm.group(1))
+            if self._handle_table_constraint(item, item.lower(), table, file, item_line, info):
                 continue
-            tm = re.match(
-                r"(?:constraint\s+\S+\s+)?unique\s*(?:nulls\s+(?:not\s+)?distinct\s*)?\(([^)]*)\)", item, re.I
-            )
-            if tm:
-                info["uniques"].append(cols_of(tm.group(1)))
-                continue
-            tm = re.match(r"(?:constraint\s+\S+\s+)?foreign\s+key\s*\(([^)]*)\)\s*references\s+" + NAME, item, re.I)
-            if tm:
-                info["fks"].append((cols_of(tm.group(1)), item_line, item))
-                if not re.search(r"on\s+delete", item, re.I):
-                    self.add("FK002", file, item_line, table, item)
-                continue
-            if re.match(
-                r"(constraint|check|exclude|index|key|unique\s+(index|key)|fulltext|spatial|period\s+for|like)\b", low
-            ):
-                if re.match(r"(index|key)\b", low):  # MySQL inline INDEX/KEY
-                    km = re.search(r"\(([^)]*)\)", item)
-                    if km:
-                        self.indexes.append((table, cols_of(km.group(1))))
-                continue
-            cm = re.match(r'([`"\[]?[\w$]+[`"\]]?)\s+(.*)$', item, re.S)
-            if not cm:
-                continue
-            col, rest = ident(cm.group(1)), cm.group(2).strip()
-            info["cols"][col] = (rest, item_line)
-            self.check_column_type(col, rest, file, item_line, table, item)
-            if re.search(r"\bprimary\s+key\b", rest, re.I):
-                has_pk = True
-                info["pk_lead"] = [col]
-                if re.match(r"(int|integer|int4|serial|mediumint|smallint)\b", rest, re.I):
-                    self.add("TYPE010", file, item_line, table, item)
-            if re.search(r"\bunique\b", rest, re.I):
-                info["uniques"].append([col])
-            rm = re.search(r"\breferences\s+" + NAME, rest, re.I)
-            if rm:
-                info["fks"].append(([col], item_line, item))
-                if not re.search(r"on\s+delete", rest, re.I):
-                    self.add("FK002", file, item_line, table, item)
-        if self.dialect == "sqlite" and re.search(r"\bwithout\s+rowid\b", tail, re.I) is None and not has_pk:
-            pass
-        if not has_pk:
+            self._handle_column_def(item, table, file, item_line, info)
+        if not info["pk_lead"]:
             self.add("KEY001", file, line, table, stmt[:80])
         self.check_table_antipatterns(table, info, file)
         if self.dialect == "mysql" and re.search(
@@ -325,69 +334,60 @@ class Checker:
             self.add("TYPE008", file, line, table, tail)
         self.tables[table] = info
 
+    def _check_postgres_column_type(self, t, file, line, table, item):
+        if (
+            re.match(r"timestamp\b(?!\s*with\s+time\s+zone)", t)
+            or re.match(r"timestamp\s*\(\d\)\s*(?!with\s+time\s+zone)", t)
+        ) and not re.match(r"timestamptz", t):
+            self.add("TYPE001", file, line, table, item)
+        if re.match(r"timestamptz\s*\(\s*\d\s*\)|timestamp\s*\(\s*\d\s*\)", t):
+            self.add("TYPE011", file, line, table, item)
+        if re.match(r"money\b", t):
+            self.add("TYPE003", file, line, table, item)
+        if re.match(r"(big|small)?serial\d?\b", t):
+            self.add("TYPE005", file, line, table, item)
+        if re.match(r"(char|character|bpchar)\s*\(\s*\d+\s*\)", t):
+            self.add("TYPE006", file, line, table, item)
+        if re.match(r"(varchar|character\s+varying)\s*\(\s*255\s*\)", t):
+            self.add("TYPE007", file, line, table, item)
+        if re.match(r"json\b(?!b)", t):
+            self.add("TYPE009", file, line, table, item)
+
+    def _check_mysql_column_type(self, t, file, line, table, item):
+        if re.match(r"timestamp\b", t):
+            self.add("TYPE002", file, line, table, item)
+        if re.search(r"(charset|character\s+set)\s+utf8(mb3)?\b", t):
+            self.add("TYPE008", file, line, table, item)
+        if re.match(r"enum\s*\(", t):
+            self.add("TYPE012", file, line, table, item)
+
     def check_column_type(self, col, rest, file, line, table, item):
         t = rest.lower()
-        d = self.dialect
-        if d == "postgres":
-            if (
-                re.match(r"timestamp\b(?!\s*with\s+time\s+zone)", t)
-                or re.match(r"timestamp\s*\(\d\)\s*(?!with\s+time\s+zone)", t)
-            ) and not re.match(r"timestamptz", t):
-                self.add("TYPE001", file, line, table, item)
-            if re.match(r"timestamptz\s*\(\s*\d\s*\)|timestamp\s*\(\s*\d\s*\)", t):
-                self.add("TYPE011", file, line, table, item)
-            if re.match(r"money\b", t):
-                self.add("TYPE003", file, line, table, item)
-            if re.match(r"(big|small)?serial\d?\b", t):
-                self.add("TYPE005", file, line, table, item)
-            if re.match(r"(char|character|bpchar)\s*\(\s*\d+\s*\)", t):
-                self.add("TYPE006", file, line, table, item)
-            if re.match(r"(varchar|character\s+varying)\s*\(\s*255\s*\)", t):
-                self.add("TYPE007", file, line, table, item)
-            if re.match(r"json\b(?!b)", t):
-                self.add("TYPE009", file, line, table, item)
-        if d == "mysql":
-            if re.match(r"timestamp\b", t):
-                self.add("TYPE002", file, line, table, item)
-            if re.search(r"(charset|character\s+set)\s+utf8(mb3)?\b", t):
-                self.add("TYPE008", file, line, table, item)
-            if re.match(r"enum\s*\(", t):
-                self.add("TYPE012", file, line, table, item)
+        if self.dialect == "postgres":
+            self._check_postgres_column_type(t, file, line, table, item)
+        elif self.dialect == "mysql":
+            self._check_mysql_column_type(t, file, line, table, item)
         if FLOAT_TYPE.match(t) and MONEY_NAME.search(col):
             self.add("TYPE004", file, line, table, item)
         if re.fullmatch(r"(password|passwd|pwd|pass)", col):
             self.add("SEC002", file, line, table, item)
 
-    def check_table_antipatterns(self, table, info, file):
-        cols = info["cols"]
-        fk_cols = {c for fk in info["fks"] for c in fk[0]}
-        for col, (rest, line) in cols.items():
-            if col.endswith("_type") and (col[:-5] + "_id") in cols:
-                self.add("ANTI001", file, line, table, f"{col}, {col[:-5]}_id")
-            if (
-                col.endswith("_id")
-                and col != "id"
-                and col not in fk_cols
-                and not re.search(r"\breferences\b", rest, re.I)
-            ):
-                base = col[:-3]
-                if (base + "_type") in cols:
-                    continue  # already reported by ANTI001
-                if col in ("tenant_id",) and table == "tenants":
-                    continue
-                if re.search(
-                    r"external|stripe|provider|session|request|trace|correlation|entity|subject|object|target", col
-                ):
-                    continue  # external system IDs or audit target IDs (intentionally without FK)
-                if re.search(r"(audit|history|log|event)s?$", table):
-                    continue  # audit/history tables often omit FKs so records survive parent deletion
-                self.add("FK003", file, line, table, f"{col} {rest}")
-            if col.endswith("_ids") or (
-                re.fullmatch(r"tags|categories|labels|roles", col)
-                and re.match(r"(text|varchar|char|character|longtext|mediumtext)", rest, re.I)
-            ):
-                self.add("ANTI003", file, line, table, f"{col} {rest}")
-        numbered = {}
+    @staticmethod
+    def _should_skip_fk_check(col: str, rest: str, table: str, cols: dict, fk_cols: set[str]) -> bool:
+        if not col.endswith("_id") or col == "id" or col in fk_cols:
+            return True
+        if re.search(r"\breferences\b", rest, re.I):
+            return True
+        if (col[:-3] + "_type") in cols:
+            return True  # already reported by ANTI001
+        if col == "tenant_id" and table == "tenants":
+            return True
+        if re.search(r"external|stripe|provider|session|request|trace|correlation|entity|subject|object|target", col):
+            return True  # external system IDs or audit target IDs (intentionally without FK)
+        return bool(re.search(r"(audit|history|log|event)s?$", table))
+
+    def _check_numbered_columns(self, table: str, cols: dict, file: str) -> None:
+        numbered: dict[str, list[str]] = {}
         for col in cols:
             m = re.fullmatch(r"([a-z_]+?)_?(\d)", col)
             if m:
@@ -395,6 +395,21 @@ class Checker:
         for cs in numbered.values():
             if len(cs) >= 2:
                 self.add("ANTI002", file, cols[cs[0]][1], table, ", ".join(cs))
+
+    def check_table_antipatterns(self, table, info, file):
+        cols = info["cols"]
+        fk_cols = {c for fk in info["fks"] for c in fk[0]}
+        for col, (rest, line) in cols.items():
+            if col.endswith("_type") and (col[:-5] + "_id") in cols:
+                self.add("ANTI001", file, line, table, f"{col}, {col[:-5]}_id")
+            if not self._should_skip_fk_check(col, rest, table, cols, fk_cols):
+                self.add("FK003", file, line, table, f"{col} {rest}")
+            if col.endswith("_ids") or (
+                re.fullmatch(r"tags|categories|labels|roles", col)
+                and re.match(r"(text|varchar|char|character|longtext|mediumtext)", rest, re.I)
+            ):
+                self.add("ANTI003", file, line, table, f"{col} {rest}")
+        self._check_numbered_columns(table, cols, file)
         names = set(cols)
         if names & {"attribute", "attr", "attr_name", "attribute_name", "key", "field_name"} and names & {
             "value",
@@ -403,6 +418,99 @@ class Checker:
             "field_value",
         }:
             self.add("ANTI004", file, info["line"], table, ", ".join(sorted(names)))
+
+    def _check_alter_add_column(self, a: str, al: str, table: str, file: str, line: int, existing: bool) -> None:
+        if re.search(r"\bnot\s+null\b", al) and not re.search(r"\bdefault\b", al) and existing:
+            self.add("MIG007", file, line, table, a)
+        dm = re.search(r"\bdefault\s+([\w.]+)\s*\(", al)
+        if (
+            dm
+            and dm.group(1)
+            not in ("now", "current_timestamp", "transaction_timestamp", "statement_timestamp", "localtimestamp")
+            and existing
+        ):
+            self.add("MIG010", file, line, table, a)
+        cm = re.match(r'add\s+(?:column\s+)?(?:if\s+not\s+exists\s+)?([`"\[]?[\w$]+[`"\]]?)\s+(.*)$', a, re.I | re.S)
+        if cm:
+            self.check_column_type(ident(cm.group(1)), cm.group(2), file, line, table, a)
+
+    def _check_alter_add_constraint(self, a: str, al: str, table: str, file: str, line: int, existing: bool) -> bool:
+        if re.match(r"add\s+(constraint\s+\S+\s+)?(foreign\s+key|check)\b", al):
+            if existing and not re.search(r"not\s+valid", al):
+                self.add("MIG002", file, line, table, a)
+            fm = re.search(r"foreign\s+key\s*\(([^)]*)\)", a, re.I)
+            if fm:
+                self.tables.setdefault(
+                    table, {"pk_lead": [], "fks": [], "cols": {}, "line": line, "file": file, "uniques": []}
+                )
+                self.tables[table]["fks"].append((cols_of(fm.group(1)), line, a))
+            return True
+        if re.match(r"add\s+(constraint\s+\S+\s+)?unique\b(?!.*using\s+index)", al):
+            if existing:
+                self.add("MIG009", file, line, table, a)
+            return True
+        return False
+
+    def _check_alter_set_not_null(self, a: str, table: str, file: str, line: int, existing: bool) -> None:
+        nm = re.search(r"alter\s+(?:column\s+)?([`\"]?[\w$]+[`\"]?)\s+set\s+not\s+null", a, re.I)
+        if nm and (table, ident(nm.group(1))) in self.not_null_checks:
+            return  # CHECK (col IS NOT NULL) already prepared in the same run (phased procedure)
+        if existing:
+            self.add("MIG006", file, line, table, a)
+
+    def _check_alter_column_mutation(self, a: str, al: str, table: str, file: str, line: int, existing: bool) -> bool:
+        if re.match(r"rename\b", al):
+            self.add("MIG003", file, line, table, a)
+            return True
+        if re.match(r"(change)\s+(column\s+)?", al) and self.dialect == "mysql":
+            self.add("MIG003", file, line, table, a)
+            self.add("MIG005", file, line, table, a)
+            return True
+        if re.match(r"drop\s+(column\s+)?(?!constraint|index|key|foreign|primary|check|default|not\s+null)", al):
+            if existing:
+                self.add("MIG004", file, line, table, a)
+            return True
+        if re.search(r"alter\s+(column\s+)?\S+\s+(set\s+data\s+)?type\b", al) or (
+            self.dialect == "mysql" and re.match(r"modify\b", al)
+        ):
+            if existing:
+                self.add("MIG005", file, line, table, a)
+            return True
+        return False
+
+    def _check_alter_action(self, action: str, table: str, file: str, line: int, existing: bool) -> None:
+        a = action.strip()
+        al = a.lower()
+        if self._check_alter_column_mutation(a, al, table, file, line, existing):
+            return
+        if re.search(r"alter\s+(column\s+)?\S+\s+set\s+not\s+null", al) and not re.search(r"not\s+valid", al):
+            self._check_alter_set_not_null(a, table, file, line, existing)
+        elif self._check_alter_add_constraint(a, al, table, file, line, existing):
+            return
+        elif re.match(r"add\s+(column\s+)?(if\s+not\s+exists\s+)?", al) and not re.match(
+            r"add\s+(constraint|primary|index|key|unique|foreign|check)", al
+        ):
+            self._check_alter_add_column(a, al, table, file, line, existing)
+
+    def _check_alter_table(self, table: str, rest: str, stmt: str, file: str, line: int, has_timeout: bool) -> None:
+        existing = table not in self.created_tables
+        if re.search(r"\benable\s+row\s+level\s+security\b", rest, re.I):
+            self.rls_enabled.setdefault(table, (file, line))
+        if re.search(r"\bforce\s+row\s+level\s+security\b", rest, re.I) and not re.search(
+            r"\bno\s+force\b", rest, re.I
+        ):
+            self.rls_forced.add(table)
+        if (
+            not has_timeout
+            and existing
+            and file not in self.timeout_reported
+            and re.search(r"\b(add|drop|alter|rename|modify|change)\b", rest, re.I)
+            and not re.search(r"row\s+level\s+security", rest, re.I)
+        ):
+            self.timeout_reported.add(file)  # report once per file
+            self.add("MIG008", file, line, table, stmt)
+        for action in split_top_level(rest):
+            self._check_alter_action(action, table, file, line, existing)
 
     # ---- Other statements ----
     def check_statement(self, stmt, file, line_of, has_timeout):
@@ -426,105 +534,28 @@ class Checker:
             return
         m = re.match(r"alter\s+table\s+(?:if\s+exists\s+)?(?:only\s+)?" + NAME + r"\s+(.*)$", stmt, re.I | re.S)
         if m:
-            table, rest = ident(m.group(1)), m.group(2)
-            existing = table not in self.created_tables
-            if re.search(r"\benable\s+row\s+level\s+security\b", rest, re.I):
-                self.rls_enabled.setdefault(table, (file, line))
-            if re.search(r"\bforce\s+row\s+level\s+security\b", rest, re.I) and not re.search(
-                r"\bno\s+force\b", rest, re.I
-            ):
-                self.rls_forced.add(table)
-            if (
-                not has_timeout
-                and existing
-                and file not in self.timeout_reported
-                and re.search(r"\b(add|drop|alter|rename|modify|change)\b", rest, re.I)
-                and not re.search(r"row\s+level\s+security", rest, re.I)
-            ):
-                self.timeout_reported.add(file)  # report once per file
-                self.add("MIG008", file, line, table, stmt)
-            for action in split_top_level(rest):
-                a = action.strip()
-                al = a.lower()
-                if re.match(r"rename\b", al):
-                    self.add("MIG003", file, line, table, a)
-                elif re.match(r"(change)\s+(column\s+)?", al) and self.dialect == "mysql":
-                    self.add("MIG003", file, line, table, a)
-                    self.add("MIG005", file, line, table, a)
-                elif re.match(
-                    r"drop\s+(column\s+)?(?!constraint|index|key|foreign|primary|check|default|not\s+null)", al
-                ):
-                    if existing:
-                        self.add("MIG004", file, line, table, a)
-                elif re.search(r"alter\s+(column\s+)?\S+\s+(set\s+data\s+)?type\b", al) or (
-                    self.dialect == "mysql" and re.match(r"modify\b", al)
-                ):
-                    if existing:
-                        self.add("MIG005", file, line, table, a)
-                elif re.search(r"alter\s+(column\s+)?\S+\s+set\s+not\s+null", al) and not re.search(r"not\s+valid", al):
-                    nm = re.search(r"alter\s+(?:column\s+)?([`\"]?[\w$]+[`\"]?)\s+set\s+not\s+null", a, re.I)
-                    if nm and (table, ident(nm.group(1))) in self.nn_checks:
-                        continue  # CHECK (col IS NOT NULL) already prepared in the same run (phased procedure)
-                    if existing:
-                        self.add("MIG006", file, line, table, a)
-                elif re.match(r"add\s+(constraint\s+\S+\s+)?(foreign\s+key|check)\b", al):
-                    if existing and not re.search(r"not\s+valid", al):
-                        self.add("MIG002", file, line, table, a)
-                    fm = re.search(r"foreign\s+key\s*\(([^)]*)\)", a, re.I)
-                    if fm:
-                        self.tables.setdefault(
-                            table, {"pk_lead": [], "fks": [], "cols": {}, "line": line, "file": file, "uniques": []}
-                        )
-                        self.tables[table]["fks"].append((cols_of(fm.group(1)), line, a))
-                elif re.match(r"add\s+(constraint\s+\S+\s+)?unique\b(?!.*using\s+index)", al):
-                    if existing:
-                        self.add("MIG009", file, line, table, a)
-                elif re.match(r"add\s+(column\s+)?(if\s+not\s+exists\s+)?", al) and not re.match(
-                    r"add\s+(constraint|primary|index|key|unique|foreign|check)", al
-                ):
-                    if re.search(r"\bnot\s+null\b", al) and not re.search(r"\bdefault\b", al) and existing:
-                        self.add("MIG007", file, line, table, a)
-                    dm = re.search(r"\bdefault\s+([\w.]+)\s*\(", al)
-                    if (
-                        dm
-                        and dm.group(1)
-                        not in (
-                            "now",
-                            "current_timestamp",
-                            "transaction_timestamp",
-                            "statement_timestamp",
-                            "localtimestamp",
-                        )
-                        and existing
-                    ):
-                        self.add("MIG010", file, line, table, a)
-                    cm = re.match(
-                        r'add\s+(?:column\s+)?(?:if\s+not\s+exists\s+)?([`"\[]?[\w$]+[`"\]]?)\s+(.*)$', a, re.I | re.S
-                    )
-                    if cm:
-                        self.check_column_type(ident(cm.group(1)), cm.group(2), file, line, table, a)
+            self._check_alter_table(ident(m.group(1)), m.group(2), stmt, file, line, has_timeout)
             return
+        self._check_misc_statement(stmt, low, file, line)
+
+    def _check_misc_statement(self, stmt: str, low: str, file: str, line: int) -> None:
         if (
             re.match(r"create\s+(database|schema)\b", low)
             and self.dialect == "mysql"
             and re.search(r"(charset|character\s+set)\s*=?\s*utf8(mb3)?\b", low)
         ):
             self.add("TYPE008", file, line, "", stmt)
-            return
-        if re.match(r"drop\s+table\b", low):
+        elif re.match(r"drop\s+table\b", low):
             self.add("MIG004", file, line, "", stmt)
-            return
-        if re.match(r"grant\b", low):
+        elif re.match(r"grant\b", low):
             if re.search(r"\ball(\s+privileges)?\b\s+on\b", low):
                 self.add("SEC001", file, line, "", stmt)
             if re.search(r"\bto\s+['`\"]?root['`\"]?|@\s*['`\"]%['`\"]", low):
                 self.add("SEC005", file, line, "", stmt)
-            return
-        m = re.match(r"create\s+policy\s+\S+\s+on\s+" + NAME, stmt, re.I)
-        if m:
-            if not re.search(r"\bwith\s+check\b", low) and not re.search(r"\bfor\s+(select|delete)\b", low):
+        else:
+            m = re.match(r"create\s+policy\s+\S+\s+on\s+" + NAME, stmt, re.I)
+            if m and not re.search(r"\bwith\s+check\b", low) and not re.search(r"\bfor\s+(select|delete)\b", low):
                 self.add("SEC004", file, line, ident(m.group(1)), stmt)
-            return
 
     def finish(self):
         for table, (file, line) in self.rls_enabled.items():
@@ -532,11 +563,11 @@ class Checker:
                 self.add("SEC003", file, line, table, f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY")
         for table, info in self.tables.items():
             for cols, line, item in info["fks"]:
-                if self.indexed(table, info, cols):
+                if self.is_indexed(table, info, cols):
                     continue
                 self.add("FK001", info["file"], line, table, item)
 
-    def indexed(self, table, info, cols):
+    def is_indexed(self, table, info, cols):
         n = len(cols)
         cands = [info["pk_lead"]] + info["uniques"] + [c for t, c in self.indexes if t == table]
         return any(idx and set(idx[:n]) == set(cols) for idx in cands)
@@ -549,7 +580,7 @@ def line_mapper(text, base):
     return f
 
 
-NN_CHECK = re.compile(
+NOT_NULL_CHECK_RE = re.compile(
     r"alter\s+table\s+(?:if\s+exists\s+)?(?:only\s+)?"
     + NAME
     + r"\s+add\s+constraint\s+\S+\s+check\s*\(\s*([`\"]?[\w$]+[`\"]?)\s+is\s+not\s+null\s*\)",
@@ -575,8 +606,8 @@ def run(files, dialect):
         _,
         clean,
     ) in texts:  # collect CHECK (col IS NOT NULL) across all files first (supports multi-file phased migrations)
-        for m in NN_CHECK.finditer(clean):
-            checker.nn_checks.add((ident(m.group(1)), ident(m.group(2))))
+        for m in NOT_NULL_CHECK_RE.finditer(clean):
+            checker.not_null_checks.add((ident(m.group(1)), ident(m.group(2))))
     for path, clean in texts:
         low = clean.lower()
         has_timeout = bool(re.search(r"lock_timeout|lock_wait_timeout", low))

@@ -21,6 +21,7 @@ import os
 import re
 import sys
 from dataclasses import asdict, dataclass
+from pathlib import Path
 
 SEVERITY_ORDER = {"low": 0, "medium": 1, "high": 2}
 
@@ -1173,27 +1174,75 @@ def detect_lang(path: str) -> str | None:
 
 def iter_files(paths: list[str]):
     for p in paths:
-        if os.path.isfile(p):
-            yield p
+        path_obj = Path(p)
+        if not path_obj.exists():
+            print(f"warning: path not found: {p}", file=sys.stderr)
             continue
-        for root, dirs, files in os.walk(p):
-            dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
+        if path_obj.is_file():
+            yield str(path_obj)
+            continue
+        base = path_obj.resolve()
+        for root, dirs, files in os.walk(base):
+            dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not (Path(root) / d).is_symlink()]
             for f in files:
-                yield os.path.join(root, f)
+                cand = Path(root) / f
+                try:
+                    resolved = cand.resolve()
+                except (OSError, RuntimeError) as exc:
+                    print(f"warning: skipping unresolvable path {cand}: {exc}", file=sys.stderr)
+                    continue
+                if not resolved.is_relative_to(base):
+                    print(f"warning: skipping symlink outside root: {cand}", file=sys.stderr)
+                    continue
+                yield str(resolved)
 
 
-def scan_file(path: str, min_sev: int) -> list[Finding]:
-    lang = detect_lang(path)
-    if lang is None:
-        return []
+def _read_scannable_text(path: str) -> str | None:
     try:
         if os.path.getsize(path) > MAX_FILE_BYTES:
-            return []
+            print(f"warning: skipping oversized file (>{MAX_FILE_BYTES} bytes): {path}", file=sys.stderr)
+            return None
         with open(path, encoding="utf-8", errors="replace") as fh:
             text = fh.read()
-    except OSError:
-        return []
+    except OSError as exc:
+        print(f"warning: skipping unreadable file {path}: {exc}", file=sys.stderr)
+        return None
     if "\0" in text[:4096]:
+        return None
+    return text
+
+
+def _scan_rule_matches(
+    rule: Rule,
+    path: str,
+    text: str,
+    lines: list[str],
+    seen: set[tuple[int, str]],
+) -> list[Finding]:
+    matched: list[Finding] = []
+    redact = rule.id.startswith("secret.")
+    for m in rule.pattern.finditer(text):
+        line_no = text.count("\n", 0, m.start()) + 1
+        key = (line_no, rule.id)
+        if key in seen:
+            continue
+        seen.add(key)
+        if redact:
+            code = "<redacted>"
+        else:
+            code = lines[line_no - 1].strip() if line_no - 1 < len(lines) else ""
+            if len(code) > 160:
+                code = code[:157] + "..."
+        matched.append(Finding(path, line_no, rule.severity, rule.id, rule.message, rule.ref, code))
+    return matched
+
+
+def scan_file(path: str, min_sev: int, lang: str | None = None) -> list[Finding]:
+    resolved_lang = lang if lang is not None else detect_lang(path)
+    if resolved_lang is None:
+        return []
+    text = _read_scannable_text(path)
+    if text is None:
         return []
     lines = text.splitlines()
     findings: list[Finding] = []
@@ -1201,18 +1250,9 @@ def scan_file(path: str, min_sev: int) -> list[Finding]:
     for rule in RULES:
         if SEVERITY_ORDER[rule.severity] < min_sev:
             continue
-        if "*" not in rule.langs and lang not in rule.langs:
+        if "*" not in rule.langs and resolved_lang not in rule.langs:
             continue
-        for m in rule.pattern.finditer(text):
-            line_no = text.count("\n", 0, m.start()) + 1
-            key = (line_no, rule.id)
-            if key in seen:
-                continue
-            seen.add(key)
-            code = lines[line_no - 1].strip() if line_no - 1 < len(lines) else ""
-            if len(code) > 160:
-                code = code[:157] + "..."
-            findings.append(Finding(path, line_no, rule.severity, rule.id, rule.message, rule.ref, code))
+        findings.extend(_scan_rule_matches(rule, path, text, lines, seen))
     return findings
 
 
@@ -1229,10 +1269,11 @@ def main(argv: list[str] | None = None) -> int:
     all_findings: list[Finding] = []
     scanned = 0
     for f in iter_files(args.paths):
-        if detect_lang(f) is None:
+        lang = detect_lang(f)
+        if lang is None:
             continue
         scanned += 1
-        all_findings.extend(scan_file(f, min_sev))
+        all_findings.extend(scan_file(f, min_sev, lang=lang))
 
     all_findings.sort(key=lambda x: (-SEVERITY_ORDER[x.severity], x.path, x.line))
 

@@ -5,20 +5,24 @@ Usage: python3 parse_android_monkey.py monkey.log [--logcat logcat.txt]
 Exit code: 0 = no crash/ANR found, 1 = crash/ANR found, 2 = file error.
 """
 
+from __future__ import annotations
+
 import argparse
 import json
 import re
 import sys
+from collections import deque
 from pathlib import Path
+from typing import Any
 
 
-def norm(s):
+def norm(s: str) -> str:
     return re.sub(r"\d+", "<N>", re.sub(r"0x[0-9a-fA-F]+", "<ADDR>", s)).strip()[:200]
 
 
-def parse_monkey(text):
+def parse_monkey(text: str) -> dict[str, Any]:
     lines = text.splitlines()
-    res = {
+    res: dict[str, Any] = {
         "seed": None,
         "count": None,
         "events_injected": None,
@@ -30,32 +34,31 @@ def parse_monkey(text):
     m = re.search(r":Monkey: seed=(-?\d+) count=(\d+)", text)
     if m:
         res["seed"], res["count"] = int(m.group(1)), int(m.group(2))
-    m = re.findall(r"Events injected: (\d+)", text)
-    if m:
-        res["events_injected"] = int(m[-1])
-    events = []
+    injected = re.findall(r"Events injected: (\d+)", text)
+    if injected:
+        res["events_injected"] = int(injected[-1])
+    events: deque[str] = deque(maxlen=15)
     i = 0
     while i < len(lines):
         line = lines[i]
         if line.startswith(":Sending") or line.startswith("    // Rejecting") or line.startswith(":Switch"):
             events.append(line.strip())
-            events = events[-15:]
         if line.startswith("// CRASH:"):
             block = [line]
             j = i + 1
             while j < len(lines) and lines[j].startswith("//") and not lines[j].startswith("// CRASH:"):
                 block.append(lines[j])
                 j += 1
-            short = next((b[len("// Short Msg: ") :] for b in block if b.startswith("// Short Msg:")), "")
-            long_ = next((b[len("// Long Msg: ") :] for b in block if b.startswith("// Long Msg:")), "")
+            short_msg = next((b[len("// Short Msg: ") :] for b in block if b.startswith("// Short Msg:")), "")
+            long_msg = next((b[len("// Long Msg: ") :] for b in block if b.startswith("// Long Msg:")), "")
             frame = next((b[2:].strip() for b in block if "\tat " in b), "")
             res["crashes"].append(
                 {
                     "header": line,
-                    "short_msg": short,
-                    "long_msg": long_,
+                    "short_msg": short_msg,
+                    "long_msg": long_msg,
                     "top_frame": frame.strip(),
-                    "signature": f"crash|{norm(long_ or short)}|{norm(frame)}",
+                    "signature": f"crash|{norm(long_msg or short_msg)}|{norm(frame)}",
                     "stack": "\n".join(block[:40]),
                 }
             )
@@ -71,8 +74,8 @@ def parse_monkey(text):
     return res
 
 
-def parse_logcat(text):
-    out = {"fatal_exceptions": [], "anr_in": [], "native_crashes": 0}
+def parse_logcat(text: str) -> dict[str, Any]:
+    out: dict[str, Any] = {"fatal_exceptions": [], "anr_in": [], "native_crashes": 0}
     lines = text.splitlines()
     for i, line in enumerate(lines):
         if "FATAL EXCEPTION" in line:
@@ -84,19 +87,19 @@ def parse_logcat(text):
     return out
 
 
-def main():
+def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("monkey_log")
     ap.add_argument("--logcat")
-    a = ap.parse_args()
+    args = ap.parse_args(argv)
     try:
-        res = parse_monkey(Path(a.monkey_log).read_text(errors="replace"))
-        if a.logcat:
-            res["logcat"] = parse_logcat(Path(a.logcat).read_text(errors="replace"))
+        res = parse_monkey(Path(args.monkey_log).read_text(encoding="utf-8", errors="replace"))
+        if args.logcat:
+            res["logcat"] = parse_logcat(Path(args.logcat).read_text(encoding="utf-8", errors="replace"))
     except OSError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
-    sigs = {}
+    sigs: dict[str, int] = {}
     for c in res["crashes"] + res["anrs"]:
         sigs[c["signature"]] = sigs.get(c["signature"], 0) + 1
     res["unique_signatures"] = sigs
@@ -107,7 +110,7 @@ def main():
         res["crashes"]
         or res["anrs"]
         or (
-            a.logcat
+            args.logcat
             and (res["logcat"]["fatal_exceptions"] or res["logcat"]["anr_in"] or res["logcat"]["native_crashes"])
         )
     )

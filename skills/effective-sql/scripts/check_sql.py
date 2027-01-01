@@ -23,6 +23,7 @@ import os
 import re
 import sys
 from dataclasses import asdict, dataclass
+from pathlib import Path
 
 SEVERITIES = ["info", "low", "medium", "high", "critical"]
 
@@ -144,6 +145,45 @@ class Finding:
 DOLLAR_RE = re.compile(r"\$([A-Za-z_][A-Za-z0-9_]*)?\$")
 
 
+def _blank_sql_comment(text: str, i: int, code: list[str], masked: list[str]) -> int | None:
+    n = len(text)
+    nxt = text[i + 1] if i + 1 < n else ""
+    if text[i] == "-" and nxt == "-":
+        j = text.find("\n", i)
+        j = n if j == -1 else j
+        for k in range(i, j):
+            code[k] = masked[k] = " "
+        return j
+    if text[i] == "/" and nxt == "*":
+        j = text.find("*/", i + 2)
+        j = n if j == -1 else j + 2
+        for k in range(i, j):
+            if text[k] != "\n":
+                code[k] = masked[k] = " "
+        return j
+    return None
+
+
+def _mask_single_quoted(text: str, i: int, masked: list[str]) -> int:
+    n = len(text)
+    backslash = i > 0 and text[i - 1] in "eE" and (i < 2 or not (text[i - 2].isalnum() or text[i - 2] == "_"))
+    j = i + 1
+    while j < n:
+        if backslash and text[j] == "\\":
+            j += 2
+            continue
+        if text[j] == "'":
+            if j + 1 < n and text[j + 1] == "'":
+                j += 2
+                continue
+            break
+        j += 1
+    for k in range(i + 1, min(j, n)):
+        if text[k] != "\n":
+            masked[k] = "x"
+    return j + 1
+
+
 def lex_sql(text: str):
     """Return (code, masked, dollar_regions) where code blanks comments and masked also replaces '...' contents with 'x'.
     Preserves string length and newline positions, and records dollar-quoted body ranges."""
@@ -155,54 +195,24 @@ def lex_sql(text: str):
     dollar_tag = None
     dollar_start = 0
     while i < n:
+        comment_end = _blank_sql_comment(text, i, code, masked)
+        if comment_end is not None:
+            i = comment_end
+            continue
         c = text[i]
-        nxt = text[i + 1] if i + 1 < n else ""
-        if c == "-" and nxt == "-":
-            j = text.find("\n", i)
-            j = n if j == -1 else j
-            for k in range(i, j):
-                code[k] = masked[k] = " "
-            i = j
-            continue
-        if c == "/" and nxt == "*":
-            j = text.find("*/", i + 2)
-            j = n if j == -1 else j + 2
-            for k in range(i, j):
-                if text[k] != "\n":
-                    code[k] = masked[k] = " "
-            i = j
-            continue
         if c == "'":
-            backslash = i > 0 and text[i - 1] in "eE" and (i < 2 or not (text[i - 2].isalnum() or text[i - 2] == "_"))
-            j = i + 1
-            while j < n:
-                if backslash and text[j] == "\\":
-                    j += 2
-                    continue
-                if text[j] == "'":
-                    if j + 1 < n and text[j + 1] == "'":
-                        j += 2
-                        continue
-                    break
-                j += 1
-            for k in range(i + 1, min(j, n)):
-                if text[k] != "\n":
-                    masked[k] = "x"
-            i = j + 1
+            i = _mask_single_quoted(text, i, masked)
             continue
         if c == "$":
             m = DOLLAR_RE.match(text, i)
             if m and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")):
                 tag = m.group(0)
                 if dollar_tag is None:
-                    dollar_tag = tag
-                    dollar_start = m.end()
-                    i = m.end()
+                    dollar_tag, dollar_start, i = tag, m.end(), m.end()
                     continue
                 if tag == dollar_tag:
                     dollar_regions.append((dollar_start, i))
-                    dollar_tag = None
-                    i = m.end()
+                    dollar_tag, i = None, m.end()
                     continue
         i += 1
     if dollar_tag is not None:
@@ -271,7 +281,7 @@ ALIAS_STOP = {
 }
 
 
-def last_clause(masked: str, pos: int, lo: int, skip=()) -> str:
+def find_last_clause(masked: str, pos: int, lo: int, skip=()) -> str:
     last = ""
     for m in CLAUSE_KW.finditer(masked, lo, pos):
         kw = re.sub(r"\s+", " ", m.group(1).upper())
@@ -309,24 +319,25 @@ CLAUSE_END = re.compile(
 )
 
 
-def check_statement(code: str, masked: str, s: int, e: int, add, ctx: dict, structural: bool = True):
-    """Inspect a single statement slice [s, e) of code/masked and report via add(rule, pos)."""
-    seg = masked[s:e]
-
+def _check_null_and_subquery_rules(masked: str, seg: str, s: int, add) -> None:
     # SQL001 = NULL
     for m in re.finditer(r"(<>|!=)\s*NULL\b", seg, re.I):
         add("SQL001", s + m.start())
     for m in re.finditer(r"(?<![:<>!=])=\s*NULL\b", seg, re.I):
-        last = last_clause(masked, s + m.start(), s)
+        last = find_last_clause(masked, s + m.start(), s)
         if last in ("THEN", "ELSE"):
             # After CASE value positions (THEN/ELSE), skip CASE keywords to inspect the enclosing clause (e.g. SET a = CASE ... END, b = NULL)
-            last = last_clause(masked, s + m.start(), s, skip=("WHEN", "THEN", "ELSE"))
+            last = find_last_clause(masked, s + m.start(), s, skip=("WHEN", "THEN", "ELSE"))
         if last not in ("SET", ""):
             add("SQL001", s + m.start())
 
     # SQL002 NOT IN (SELECT
     for m in re.finditer(r"\bNOT\s+IN\s*\(\s*SELECT\b", seg, re.I):
         add("SQL002", s + m.start())
+
+
+def _check_predicate_rules(code: str, masked: str, seg: str, cseg: str, s: int, e: int, add) -> None:
+    _check_null_and_subquery_rules(masked, seg, s, add)
 
     # SQL003 BETWEEN on time column
     for m in re.finditer(r"\b(?:\w+\.)?(\w+)\s+(?:NOT\s+)?BETWEEN\b", seg, re.I):
@@ -337,14 +348,15 @@ def check_statement(code: str, masked: str, s: int, e: int, add, ctx: dict, stru
 
     # SQL008 function on column in WHERE/ON
     for m in FUNC_ON_COL.finditer(seg):
-        if last_clause(masked, s + m.start(), s) in WHERE_CTX:
+        if find_last_clause(masked, s + m.start(), s) in WHERE_CTX:
             add("SQL008", s + m.start())
 
     # SQL009 leading wildcard LIKE (inspect code because literal contents matter)
-    cseg = code[s:e]
     for m in re.finditer(r"\bI?LIKE\s+(?:N?'%|CONCAT\s*\(\s*'%'|'%'\s*\|\||'%'\s*\+)", cseg, re.I):
         add("SQL009", s + m.start())
 
+
+def _check_pagination_and_select_rules(seg: str, s: int, add) -> None:
     # SQL010 OFFSET
     for m in re.finditer(r"\bOFFSET\s+(\d+)", seg, re.I):
         if int(m.group(1)) >= 1000:
@@ -366,6 +378,8 @@ def check_statement(code: str, masked: str, s: int, e: int, add, ctx: dict, stru
             continue
         add("SQL006", s + m.start())
 
+
+def _check_join_and_hint_rules(seg: str, s: int, add) -> None:
     # SQL007 comma join
     for m in re.finditer(
         r"\bFROM\s+([A-Za-z_][\w.\"]*)(?:\s+(?:AS\s+)?([A-Za-z_]\w*))?\s*,\s*([A-Za-z_][\w.\"]*)", seg, re.I
@@ -375,9 +389,7 @@ def check_statement(code: str, masked: str, s: int, e: int, add, ctx: dict, stru
             continue
         second = m.group(3).upper()
         rest = seg[m.end() :].lstrip()
-        if second in ("LATERAL",) or rest.startswith("("):
-            continue
-        if seg[m.end(1) : m.end(1) + 1] == "(":
+        if second in ("LATERAL",) or rest.startswith("(") or seg[m.end(1) : m.end(1) + 1] == "(":
             continue
         add("SQL007", s + m.start())
 
@@ -389,6 +401,8 @@ def check_statement(code: str, masked: str, s: int, e: int, add, ctx: dict, stru
     for m in re.finditer(r"\bMERGE\s+INTO\b", seg, re.I):
         add("SQL015", s + m.start())
 
+
+def _check_dynamic_sql_rules(seg: str, cseg: str, s: int, add, ctx: dict) -> None:
     # SQL013 dynamic SQL concatenation (PL/pgSQL, T-SQL, MySQL)
     for m in re.finditer(r"\bEXECUTE\s+(?!IMMEDIATE\b)(?!format\s*\()[^;]*?\|\|", seg, re.I):
         add("SQL013", s + m.start())
@@ -405,9 +419,8 @@ def check_statement(code: str, masked: str, s: int, e: int, add, ctx: dict, stru
         for m in re.finditer(r"SET\s+@\w+\s*=\s*CONCAT\s*\(", seg, re.I):
             add("SQL013", s + m.start(), severity="medium")
 
-    if not structural:
-        return
 
+def _check_dml_and_limit_rules(seg: str, s: int, add) -> None:
     # SQL012 UPDATE/DELETE without WHERE
     for m in re.finditer(
         r"\bUPDATE\s+(?:ONLY\s+)?([A-Za-z_`\[\"][\w.`\[\]\"]*)(?:\s+(?:AS\s+)?([A-Za-z_]\w*))?\s+SET\b", seg, re.I
@@ -426,6 +439,27 @@ def check_statement(code: str, masked: str, s: int, e: int, add, ctx: dict, stru
         if not re.search(r"\bORDER\s+BY\b", seg[: m.start()] if "TOP" not in m.group(0).upper() else seg, re.I):
             add("SQL005", s + m.start())
 
+
+def _find_where_clause_for_alias(seg: str, depths: list[int], pos: int, d: int) -> tuple[int, str] | None:
+    wm = None
+    for w in re.finditer(r"\bWHERE\b", seg[pos:], re.I):
+        if depths[pos + w.start()] == d:
+            wm = pos + w.start()
+            break
+    if wm is None:
+        return None
+    end = len(seg)
+    for k in range(wm, len(seg)):
+        if seg[k] == ")" and depths[k] < d:
+            end = k
+            break
+    ce = CLAUSE_END.search(seg, wm, end)
+    if ce:
+        end = ce.start()
+    return wm, seg[wm:end]
+
+
+def _check_left_join_rules(seg: str, s: int, add) -> None:
     # SQL004 LEFT JOIN column in WHERE / SQL018 count(*)
     depths = depth_map(seg)
     left_aliases = []
@@ -436,25 +470,12 @@ def check_statement(code: str, masked: str, s: int, e: int, add, ctx: dict, stru
         alias = m.group(2) if m.group(2) and m.group(2).upper() not in ALIAS_STOP else name.split(".")[-1]
         left_aliases.append((alias, m.start(), depths[m.start()]))
     for alias, pos, d in left_aliases:
-        wm = None
-        for w in re.finditer(r"\bWHERE\b", seg[pos:], re.I):
-            if depths[pos + w.start()] == d:
-                wm = pos + w.start()
-                break
-        if wm is None:
+        found_where = _find_where_clause_for_alias(seg, depths, pos, d)
+        if found_where is None:
             continue
-        end = len(seg)
-        for k in range(wm, len(seg)):
-            if seg[k] == ")" and depths[k] < d:
-                end = k
-                break
-        ce = CLAUSE_END.search(seg, wm, end)
-        if ce:
-            end = ce.start()
-        clause = seg[wm:end]
+        wm, clause = found_where
         for cm in re.finditer(r"\b" + re.escape(alias) + r"\.(\w+)", clause):
-            after = clause[cm.end() :]
-            if re.match(r"\s+IS\s+(NOT\s+)?NULL\b", after, re.I):
+            if re.match(r"\s+IS\s+(NOT\s+)?NULL\b", clause[cm.end() :], re.I):
                 continue
             add("SQL004", s + wm + cm.start())
             break
@@ -466,7 +487,56 @@ def check_statement(code: str, masked: str, s: int, e: int, add, ctx: dict, stru
                 break
 
 
+def check_statement(code: str, masked: str, s: int, e: int, add, ctx: dict, structural: bool = True):
+    """Inspect a single statement slice [s, e) of code/masked and report via add(rule, pos)."""
+    seg = masked[s:e]
+    cseg = code[s:e]
+    _check_predicate_rules(code, masked, seg, cseg, s, e, add)
+    _check_pagination_and_select_rules(seg, s, add)
+    _check_join_and_hint_rules(seg, s, add)
+    _check_dynamic_sql_rules(seg, cseg, s, add, ctx)
+    if not structural:
+        return
+    _check_dml_and_limit_rules(seg, s, add)
+    _check_left_join_rules(seg, s, add)
+
+
 FUNC_HDR = re.compile(r"\bCREATE\s+(?:OR\s+REPLACE\s+)?(FUNCTION|PROCEDURE)\s+([A-Za-z_][\w.\"]*)", re.I)
+
+
+def _mask_inner_regions(masked: str, s: int, e: int, inner: list[tuple[int, int]]) -> str:
+    outer_mask = list(masked[s:e])
+    for a, b in inner:
+        for k in range(a - s, min(b, e) - s):
+            if outer_mask[k] != "\n":
+                outer_mask[k] = " "
+    return "".join(outer_mask)
+
+
+def _check_security_definer(outer: str, masked: str, s: int, add) -> None:
+    hm = FUNC_HDR.search(outer)
+    if not (hm and re.search(r"\bSECURITY\s+DEFINER\b", outer, re.I)):
+        return
+    sp = re.search(r"\bSET\s+search_path\s*(?:=|TO)\s*([^\n;]+)", outer, re.I)
+    if not sp:
+        add("SQL014", s + hm.start())
+    else:
+        val = re.split(r"\b(AS|LANGUAGE|SECURITY|BEGIN|RETURNS|IMMUTABLE|STABLE|VOLATILE)\b", sp.group(1), flags=re.I)[
+            0
+        ]
+        parts = [p.strip().strip("'\"").lower() for p in val.split(",") if p.strip()]
+        if not parts or parts[-1] != "pg_temp":
+            add("SQL014", s + hm.start(), "medium")
+    fname = hm.group(2).split(".")[-1].strip('"')
+    revoked = re.search(
+        r"\bREVOKE\s+(?:ALL|EXECUTE)\b[^;]*\bON\s+(?:FUNCTION|PROCEDURE|ROUTINE)\s+(?:[\w\"]+\.)?\"?"
+        + re.escape(fname)
+        + r"\b[^;]*\bFROM\s+PUBLIC\b",
+        masked,
+        re.I,
+    ) or re.search(r"\bREVOKE\s+EXECUTE\s+ON\s+(?:FUNCTIONS|ROUTINES)\s+FROM\s+PUBLIC\b", masked, re.I)
+    if not revoked:
+        add("SQL017", s + hm.start())
 
 
 def check_sql_text(text: str, add_at, dialect: str, structural: bool = True):
@@ -484,55 +554,58 @@ def check_sql_text(text: str, add_at, dialect: str, structural: bool = True):
 
     for s, e in split_ranges(masked, 0, len(masked), regions):
         inner = [(a, b) for a, b in regions if s <= a and b <= e + 1]
-        # Inspect dollar-quoted function bodies statement by statement
         for a, b in inner:
             for bs, be in split_ranges(masked, a, b):
                 check_statement(code, masked, bs, be, add, ctx, structural)
-        # Header and footer excluding dollar-quoted body
-        outer_mask = list(masked[s:e])
-        for a, b in inner:
-            for k in range(a - s, min(b, e) - s):
-                if outer_mask[k] != "\n":
-                    outer_mask[k] = " "
-        outer = "".join(outer_mask)
+        outer = _mask_inner_regions(masked, s, e, inner)
         if not inner:
             check_statement(code, masked, s, e, add, ctx, structural)
-        hm = FUNC_HDR.search(outer)
-        if hm and re.search(r"\bSECURITY\s+DEFINER\b", outer, re.I):
-            sp = re.search(r"\bSET\s+search_path\s*(?:=|TO)\s*([^\n;]+)", outer, re.I)
-            if not sp:
-                add("SQL014", s + hm.start())
-            else:
-                val = sp.group(1)
-                val = re.split(r"\b(AS|LANGUAGE|SECURITY|BEGIN|RETURNS|IMMUTABLE|STABLE|VOLATILE)\b", val, flags=re.I)[
-                    0
-                ]
-                parts = [p.strip().strip("'\"").lower() for p in val.split(",") if p.strip()]
-                if not parts or parts[-1] != "pg_temp":
-                    add("SQL014", s + hm.start(), "medium")
-            fname = hm.group(2).split(".")[-1].strip('"')
-            revoked = re.search(
-                r"\bREVOKE\s+(?:ALL|EXECUTE)\b[^;]*\bON\s+(?:FUNCTION|PROCEDURE|ROUTINE)\s+(?:[\w\"]+\.)?\"?"
-                + re.escape(fname)
-                + r"\b[^;]*\bFROM\s+PUBLIC\b",
-                masked,
-                re.I,
-            ) or re.search(r"\bREVOKE\s+EXECUTE\s+ON\s+(?:FUNCTIONS|ROUTINES)\s+FROM\s+PUBLIC\b", masked, re.I)
-            if not revoked:
-                add("SQL017", s + hm.start())
+        _check_security_definer(outer, masked, s, add)
 
 
 # ---------------------------------------------------------------- String literals in source code
 
 
 @dataclass
-class Lit:
+class StringLiteral:
     start: int  # start offset of literal contents in file
     end: int  # offset immediately after closing quote
     content: str
     prefix: str
     quote: str
     open_pos: int  # start offset of opening quote (including prefix)
+
+
+def _match_literal_open(src: str, i: int, lang: str) -> tuple[str, str | None, int]:
+    if lang == "py":
+        m = re.match(r"([rRbBuUfF]{0,2})(\"\"\"|'''|\"|')", src[i : i + 5])
+        if m and (i == 0 or not (src[i - 1].isalnum() or src[i - 1] == "_")):
+            return m.group(1), m.group(2), i + len(m.group(1))
+        return "", None, i
+    if lang in ("java", "kt") and src.startswith('"""', i):
+        return "", '"""', i
+    c = src[i]
+    if c in "\"'" or (c == "`" and lang in ("js", "go")):
+        return "", c, i
+    return "", None, i
+
+
+def _scan_literal_end(src: str, start: int, quote: str, lang: str, raw: bool) -> int:
+    n = len(src)
+    j = start
+    while j < n:
+        if not raw and src[j] == "\\" and quote != "`":
+            j += 2
+            continue
+        if lang == "js" and quote == "`" and src[j] == "\\":
+            j += 2
+            continue
+        if src.startswith(quote, j):
+            break
+        if len(quote) == 1 and quote != "`" and src[j] == "\n" and lang != "rb":
+            break
+        j += 1
+    return j
 
 
 def scan_literals(src: str, lang: str):
@@ -542,7 +615,6 @@ def scan_literals(src: str, lang: str):
     line_comment = "#" if lang in ("py", "rb") else "//"
     block = lang in ("js", "go", "java", "kt")
     while i < n:
-        c = src[i]
         if src.startswith(line_comment, i):
             j = src.find("\n", i)
             i = n if j == -1 else j
@@ -551,66 +623,55 @@ def scan_literals(src: str, lang: str):
             j = src.find("*/", i + 2)
             i = n if j == -1 else j + 2
             continue
-        quote = None
-        prefix = ""
         open_pos = i
-        if lang == "py":
-            m = re.match(r"([rRbBuUfF]{0,2})(\"\"\"|'''|\"|')", src[i : i + 5])
-            if m and (i == 0 or not (src[i - 1].isalnum() or src[i - 1] == "_")):
-                prefix, quote = m.group(1), m.group(2)
-                i += len(prefix)
-        elif lang in ("java", "kt") and src.startswith('"""', i):
-            quote = '"""'
-        elif c in "\"'" or (c == "`" and lang in ("js", "go")):
-            quote = c
+        prefix, quote, qpos = _match_literal_open(src, i, lang)
         if not quote:
             i += 1
             continue
-        j = i + len(quote)
         raw = (lang == "go" and quote == "`") or ("r" in prefix.lower())
-        while j < n:
-            if not raw and src[j] == "\\" and quote != "`":
-                j += 2
-                continue
-            if lang == "js" and quote == "`" and src[j] == "\\":
-                j += 2
-                continue
-            if src.startswith(quote, j):
-                break
-            if len(quote) == 1 and quote != "`" and src[j] == "\n" and lang != "rb":
-                break
-            j += 1
-        lits.append(Lit(i + len(quote), j, src[i + len(quote) : j], prefix, quote, open_pos))
+        j = _scan_literal_end(src, qpos + len(quote), quote, lang, raw)
+        lits.append(StringLiteral(qpos + len(quote), j, src[qpos + len(quote) : j], prefix, quote, open_pos))
         i = j + len(quote)
     return lits
 
 
-def interpolation_kind(src: str, lit: Lit, lang: str):
-    after = src[lit.end + len(lit.quote) : lit.end + len(lit.quote) + 40]
-    before = src[max(0, lit.open_pos - 40) : lit.open_pos]
+def _py_interpolation_kind(lit: StringLiteral, after: str) -> str | None:
+    if "f" in lit.prefix.lower() and re.search(r"(?<!\{)\{(?!\{)", lit.content):
+        return "f-string"
+    if re.match(r"\s*%\s*[\w(\[]", after):
+        return "% formatting"
+    if re.match(r"\s*\.format\s*\(", after):
+        return ".format()"
+    return None
+
+
+def _lang_interpolation_kind(lit: StringLiteral, before: str, after: str, lang: str) -> tuple[bool, str | None]:
     content = lit.content
     if lang == "py":
-        if "f" in lit.prefix.lower() and re.search(r"(?<!\{)\{(?!\{)", content):
-            return "f-string"
-        if re.match(r"\s*%\s*[\w(\[]", after):
-            return "% formatting"
-        if re.match(r"\s*\.format\s*\(", after):
-            return ".format()"
+        py_kind = _py_interpolation_kind(lit, after)
+        return (py_kind is not None), py_kind
     if lang == "js" and lit.quote == "`" and "${" in content:
         tag = re.search(r"([A-Za-z_$][\w$.]*)\s*$", before)
-        if tag and not before.rstrip().endswith(")"):
-            name = tag.group(1)
-            if not re.search(r"Unsafe$", name):
-                return None  # tagged templates (sql`...`, Prisma.sql`...`, $queryRaw`...`) bind values
-        return "template literal ${}"
+        if tag and not before.rstrip().endswith(")") and not re.search(r"Unsafe$", tag.group(1)):
+            return True, None  # tagged templates (sql`...`, Prisma.sql`...`, $queryRaw`...`) bind values
+        return True, "template literal ${}"
     if lang == "kt" and re.search(r"\$\{|\$[A-Za-z_]", content):
-        return "string template"
+        return True, "string template"
     if lang == "rb" and lit.quote == '"' and "#{" in content:
-        return '"#{}" interpolation'
+        return True, '"#{}" interpolation'
     if lang == "go" and re.search(r"Sprintf\s*\(\s*$", before) and re.search(r"%[svqd]", content):
-        return "fmt.Sprintf"
+        return True, "fmt.Sprintf"
     if lang in ("java", "kt") and re.search(r"String\.format\s*\(\s*$|\.formatted\s*\(", before + after):
-        return "String.format"
+        return True, "String.format"
+    return False, None
+
+
+def interpolation_kind(src: str, lit: StringLiteral, lang: str):
+    after = src[lit.end + len(lit.quote) : lit.end + len(lit.quote) + 40]
+    before = src[max(0, lit.open_pos - 40) : lit.open_pos]
+    matched, kind = _lang_interpolation_kind(lit, before, after, lang)
+    if matched:
+        return kind
     m_after = re.match(r"\s*\+\s*(?![\"'`])([\w(][\w.]*)(\s*\()?", after)
     m_before = re.search(r"([\w.)\]]+)\s*\+\s*$", before)
     const = re.compile(
@@ -634,9 +695,14 @@ def merge_adjacent_py(src: str, lits):
             and "f" not in out[-1].prefix.lower()
         ):
             prev = out[-1]
-            prev.content += lit.content
-            prev.end = lit.end
-            prev.quote = lit.quote
+            out[-1] = StringLiteral(
+                prev.start,
+                lit.end,
+                prev.content + lit.content,
+                prev.prefix,
+                lit.quote,
+                prev.open_pos,
+            )
             continue
         out.append(lit)
     return out
@@ -669,7 +735,7 @@ def line_of(src: str, pos: int) -> int:
     return src.count("\n", 0, pos) + 1
 
 
-def ignored(lines, lineno: int, rule: str) -> bool:
+def is_ignored(lines, lineno: int, rule: str) -> bool:
     for ln in (lineno, lineno - 1):
         if 1 <= ln <= len(lines):
             m = IGNORE_RE.search(lines[ln - 1])
@@ -692,12 +758,12 @@ def check_file(path: str, dialect: str):
         sev = severity or sev
         ln = line_of(src, pos)
         key = (rule, ln)
-        if key in seen or ignored(lines, ln, rule):
+        if key in seen or is_ignored(lines, ln, rule):
             return
         if anchor is not None:
             # For SQL inside code, also check comments on/before the line where the string starts and any line up to the finding
             aln = line_of(src, anchor)
-            if ignored(lines, aln, rule) or any(ignored(lines, k, rule) for k in range(aln, ln + 1)):
+            if is_ignored(lines, aln, rule) or any(is_ignored(lines, k, rule) for k in range(aln, ln + 1)):
                 return
         seen.add(key)
         if extra:
@@ -707,7 +773,7 @@ def check_file(path: str, dialect: str):
 
     ext = os.path.splitext(path)[1].lower()
     if ext in SQL_EXT:
-        check_sql_text(src, lambda r, p, s=None: emit(r, p, s), dialect)
+        check_sql_text(src, lambda r, p, severity=None: emit(r, p, severity), dialect)
     elif ext in CODE_EXT:
         check_code(path, src, CODE_EXT[ext], dialect, emit)
     return findings
@@ -716,14 +782,68 @@ def check_file(path: str, dialect: str):
 def iter_files(paths):
     for p in paths:
         if os.path.isdir(p):
-            for root, dirs, files in os.walk(p):
-                dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
+            base = Path(p).resolve()
+            for root, dirs, files in os.walk(base):
+                dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not (Path(root) / d).is_symlink())
                 for name in sorted(files):
                     ext = os.path.splitext(name)[1].lower()
                     if ext in SQL_EXT or ext in CODE_EXT:
-                        yield os.path.join(root, name)
+                        cand = Path(root) / name
+                        try:
+                            resolved = cand.resolve()
+                        except (OSError, RuntimeError) as exc:
+                            print(f"warning: skipping unresolvable path {cand}: {exc}", file=sys.stderr)
+                            continue
+                        if not resolved.is_relative_to(base):
+                            print(f"warning: skipping symlink outside root: {cand}", file=sys.stderr)
+                            continue
+                        yield str(resolved)
         else:
             yield p
+
+
+def _collect_sql_files(paths: list[str]) -> list[str] | None:
+    missing = [p for p in paths if not os.path.exists(p)]
+    if missing:
+        for p in missing:
+            print(f"error: not found: {p}", file=sys.stderr)
+        return None
+    files = list(iter_files(paths))
+    unsupported = [f for f in files if os.path.splitext(f)[1].lower() not in SQL_EXT | set(CODE_EXT)]
+    if unsupported:
+        for f in unsupported:
+            print(
+                f"error: unsupported file extension: {f} (expected .sql or {', '.join(sorted(CODE_EXT))})",
+                file=sys.stderr,
+            )
+        return None
+    return files
+
+
+def _render_sql_report(fmt: str, dialect: str, file_count: int, findings: list[Finding]) -> None:
+    counts = {s: sum(1 for x in findings if x.severity == s) for s in reversed(SEVERITIES)}
+    if fmt == "json":
+        print(
+            json.dumps(
+                {
+                    "dialect": dialect,
+                    "files": file_count,
+                    "summary": counts,
+                    "findings": [asdict(x) for x in findings],
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        return
+    for x in findings:
+        print(f"{x.path}:{x.line}: [{x.severity}] {x.rule} (#{x.item}) {x.message}")
+        if x.snippet:
+            print(f"    {x.snippet}")
+    summary = " ".join(f"{k}={v}" for k, v in counts.items())
+    print(
+        f"-- {file_count} files, {len(findings)} findings ({summary}). Lexical-level check—verify findings manually before adopting."
+    )
 
 
 def main(argv=None) -> int:
@@ -747,20 +867,8 @@ def main(argv=None) -> int:
         print("error: specify at least one PATH (see --help)", file=sys.stderr)
         return 2
 
-    missing = [p for p in args.paths if not os.path.exists(p)]
-    if missing:
-        for p in missing:
-            print(f"error: not found: {p}", file=sys.stderr)
-        return 2
-
-    files = list(iter_files(args.paths))
-    unsupported = [f for f in files if os.path.splitext(f)[1].lower() not in SQL_EXT | set(CODE_EXT)]
-    if unsupported:
-        for f in unsupported:
-            print(
-                f"error: unsupported file extension: {f} (expected .sql or {', '.join(sorted(CODE_EXT))})",
-                file=sys.stderr,
-            )
+    files = _collect_sql_files(args.paths)
+    if files is None:
         return 2
 
     floor = SEVERITIES.index(args.min_severity)
@@ -773,29 +881,7 @@ def main(argv=None) -> int:
             return 2
 
     findings.sort(key=lambda x: (x.path, x.line, -SEVERITIES.index(x.severity), x.rule))
-    counts = {s: sum(1 for x in findings if x.severity == s) for s in reversed(SEVERITIES)}
-    if args.format == "json":
-        print(
-            json.dumps(
-                {
-                    "dialect": args.dialect,
-                    "files": len(files),
-                    "summary": counts,
-                    "findings": [asdict(x) for x in findings],
-                },
-                ensure_ascii=False,
-                indent=2,
-            )
-        )
-    else:
-        for x in findings:
-            print(f"{x.path}:{x.line}: [{x.severity}] {x.rule} (#{x.item}) {x.message}")
-            if x.snippet:
-                print(f"    {x.snippet}")
-        summary = " ".join(f"{k}={v}" for k, v in counts.items())
-        print(
-            f"-- {len(files)} files, {len(findings)} findings ({summary}). Lexical-level check—verify findings manually before adopting."
-        )
+    _render_sql_report(args.format, args.dialect, len(files), findings)
     return 1 if findings else 0
 
 

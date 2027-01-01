@@ -25,6 +25,7 @@ from pathlib import Path
 MAX_OUTPUT_CHARS = 6000
 SUBPROCESS_TIMEOUT_SECS = 15.0
 TOTAL_BUDGET_SECS = 35.0
+_CMD_METACHARS = frozenset("&|<>^%!")
 
 INSTALL_HINTS: dict[str, str] = {
     "markdownlint-cli2": "mise install && npm install  (see DEVELOPMENT.md)",
@@ -59,6 +60,48 @@ def _is_executable(candidate: Path, *, is_windows: bool) -> bool:
     return os.access(candidate, os.X_OK)
 
 
+def _actionlint_candidates(*, is_windows: bool) -> list[Path]:
+    """Return candidate paths for actionlint under GOPATH/bin and ~/go/bin."""
+    bin_name = "actionlint.exe" if is_windows else "actionlint"
+    candidates: list[Path] = []
+    gopath = os.environ.get("GOPATH")
+    if gopath:
+        sep = ";" if is_windows else ":"
+        for raw_entry in gopath.split(sep):
+            entry = raw_entry.strip()
+            if entry:
+                candidates.append(Path(entry) / "bin" / bin_name)
+
+    userprofile = (os.environ.get("USERPROFILE") or "").strip() if is_windows else ""
+    home_dir: Path | None
+    if userprofile:
+        home_dir = Path(userprofile)
+    else:
+        try:
+            home_dir = Path.home()
+        except RuntimeError:
+            home_dir = None
+    if home_dir is not None:
+        candidates.append(home_dir / "go" / "bin" / bin_name)
+    return candidates
+
+
+def _local_candidates(binary: str, repo_root: Path, *, is_windows: bool) -> list[Path] | None:
+    """Return repo-local / tool-dir candidates, or None to abort resolution."""
+    if binary in {"markdownlint-cli2", "textlint"}:
+        if shutil.which("node") is None:
+            return None
+        bin_name = f"{binary}.cmd" if is_windows else binary
+        return [repo_root / "node_modules" / ".bin" / bin_name]
+    if binary in {"ruff", "pyright"}:
+        if is_windows:
+            return [repo_root / ".venv" / "Scripts" / f"{binary}.exe"]
+        return [repo_root / ".venv" / "bin" / binary]
+    if binary == "actionlint":
+        return _actionlint_candidates(is_windows=is_windows)
+    return []
+
+
 def resolve_binary(
     binary: str,
     repo_root: Path,
@@ -68,37 +111,9 @@ def resolve_binary(
     """Resolve a linter binary from repo-local tool dirs, GOPATH/bin, or PATH."""
     if is_windows is None:
         is_windows = os.name == "nt"
-    local_candidates: list[Path] = []
-    if binary in {"markdownlint-cli2", "textlint"}:
-        if shutil.which("node") is None:
-            return None
-        bin_name = f"{binary}.cmd" if is_windows else binary
-        local_candidates.append(repo_root / "node_modules" / ".bin" / bin_name)
-    elif binary in {"ruff", "pyright"}:
-        if is_windows:
-            local_candidates.append(repo_root / ".venv" / "Scripts" / f"{binary}.exe")
-        else:
-            local_candidates.append(repo_root / ".venv" / "bin" / binary)
-    elif binary == "actionlint":
-        bin_name = f"{binary}.exe" if is_windows else binary
-        gopath = os.environ.get("GOPATH")
-        if gopath:
-            sep = ";" if is_windows else ":"
-            for entry in gopath.split(sep):
-                entry = entry.strip()
-                if entry:
-                    local_candidates.append(Path(entry) / "bin" / bin_name)
-        userprofile = (os.environ.get("USERPROFILE") or "").strip() if is_windows else ""
-        home_dir: Path | None
-        if userprofile:
-            home_dir = Path(userprofile)
-        else:
-            try:
-                home_dir = Path.home()
-            except RuntimeError:
-                home_dir = None
-        if home_dir is not None:
-            local_candidates.append(home_dir / "go" / "bin" / bin_name)
+    local_candidates = _local_candidates(binary, repo_root, is_windows=is_windows)
+    if local_candidates is None:
+        return None
 
     for candidate in local_candidates:
         if _is_executable(candidate, is_windows=is_windows):
@@ -116,6 +131,10 @@ def run_cmd(
     deadline: float,
 ) -> None:
     """Run a command within the remaining time budget and record lint findings."""
+    if cmd and cmd[0].lower().endswith((".cmd", ".bat")) and any(ch in arg for arg in cmd[1:] for ch in _CMD_METACHARS):
+        sys.stderr.write(f"[auto-lint] Skipping {label}: unsafe cmd.exe metacharacter in argument.\n")
+        return
+
     remaining = deadline - time.monotonic()
     if remaining <= 0.5:
         sys.stderr.write(f"[auto-lint] Skipping {label}: total hook time budget exhausted.\n")
@@ -220,7 +239,7 @@ def check_json_file(
     """Validate JSON syntax and optional required non-empty top-level keys."""
     try:
         data = json.loads(target.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         findings.append(("json", f"{target.name}: {exc}"))
         return
 
@@ -266,121 +285,102 @@ def find_skill_dir(rel_parts: tuple[str, ...], repo_root: Path) -> tuple[Path | 
     return None, False
 
 
-def main() -> int:
+def _parse_hook_request() -> tuple[str, str, dict[str, object]] | None:
+    """Read and validate hook stdin JSON; return (tool_name, raw_path, payload) or None."""
     if isinstance(sys.stdin, io.TextIOWrapper):
         sys.stdin.reconfigure(encoding="utf-8", errors="replace")
     raw_stdin = sys.stdin.read()
     if not raw_stdin.strip():
-        return emit({})
+        return None
 
     try:
         payload = json.loads(raw_stdin)
     except json.JSONDecodeError:
-        return emit({})
-
-    if not isinstance(payload, dict):
-        return emit({})
+        return None
 
     # Never overwrite the tool result when the tool call itself failed.
-    if payload.get("error"):
-        return emit({})
+    if not isinstance(payload, dict) or payload.get("error"):
+        return None
 
     tool_call = payload.get("toolCall")
     if not isinstance(tool_call, dict):
-        return emit({})
+        return None
 
-    tool_name = str(tool_call.get("name") or "file edit")
     args = tool_call.get("args")
     if not isinstance(args, dict):
-        return emit({})
+        return None
 
     raw_path = args.get("Path") or args.get("path")
     if not isinstance(raw_path, str) or not raw_path.strip():
-        return emit({})
+        return None
 
-    repo_root = Path(__file__).resolve().parents[2]
-    target = resolve_target(raw_path.strip(), payload, repo_root)
-    if target is None:
-        return emit({})
+    tool_name = str(tool_call.get("name") or "file edit")
+    return tool_name, raw_path.strip(), payload
 
-    rel_path = target.relative_to(repo_root)
-    rel_posix = rel_path.as_posix()
-    rel_parts = rel_path.parts
+
+def _lint_skill_file(
+    target: Path,
+    skill_dir: Path,
+    *,
+    is_public_skill: bool,
+    repo_root: Path,
+    findings: list[tuple[str, str]],
+    skipped: list[str],
+    deadline: float,
+) -> None:
+    """Run skill-scoped linters for a file inside skills/ or .agents/skills/."""
+    checker = repo_root / "skills" / "effective-skills" / "scripts" / "check_skill.py"
+    if checker.is_file():
+        run_cmd(
+            [
+                sys.executable,
+                str(checker),
+                str(skill_dir),
+                "--target",
+                "antigravity",
+                "--min-severity",
+                "medium",
+            ],
+            cwd=repo_root,
+            label="check_skill.py",
+            findings=findings,
+            deadline=deadline,
+        )
+
     suffix = target.suffix.lower()
+    if suffix == ".py":
+        check_python_file(target, repo_root=repo_root, findings=findings, skipped=skipped, deadline=deadline)
+    elif suffix == ".md":
+        run_optional_cmd(
+            "markdownlint-cli2",
+            [str(target)],
+            cwd=repo_root,
+            label="markdownlint-cli2",
+            findings=findings,
+            skipped=skipped,
+            deadline=deadline,
+        )
+        run_optional_cmd(
+            "textlint",
+            [str(target)],
+            cwd=repo_root,
+            label="textlint",
+            findings=findings,
+            skipped=skipped,
+            deadline=deadline,
+        )
+    elif suffix == ".sh":
+        run_optional_cmd(
+            "shellcheck",
+            [str(target)],
+            cwd=repo_root,
+            label="shellcheck",
+            findings=findings,
+            skipped=skipped,
+            deadline=deadline,
+        )
 
-    findings: list[tuple[str, str]] = []
-    skipped: list[str] = []
-    deadline = time.monotonic() + TOTAL_BUDGET_SECS
-
-    skill_dir, is_public_skill = find_skill_dir(rel_parts, repo_root)
-
-    if skill_dir is not None:
-        # 1. Built-in / required: check_skill.py
-        checker = repo_root / "skills" / "effective-skills" / "scripts" / "check_skill.py"
-        if checker.is_file():
-            run_cmd(
-                [
-                    sys.executable,
-                    str(checker),
-                    str(skill_dir),
-                    "--target",
-                    "antigravity",
-                    "--min-severity",
-                    "medium",
-                ],
-                cwd=repo_root,
-                label="check_skill.py",
-                findings=findings,
-                deadline=deadline,
-            )
-
-        # 2. File-type specific checks
-        if suffix == ".py":
-            check_python_file(target, repo_root=repo_root, findings=findings, skipped=skipped, deadline=deadline)
-        elif suffix == ".md":
-            run_optional_cmd(
-                "markdownlint-cli2",
-                [str(target)],
-                cwd=repo_root,
-                label="markdownlint-cli2",
-                findings=findings,
-                skipped=skipped,
-                deadline=deadline,
-            )
-            run_optional_cmd(
-                "textlint",
-                [str(target)],
-                cwd=repo_root,
-                label="textlint",
-                findings=findings,
-                skipped=skipped,
-                deadline=deadline,
-            )
-        elif suffix == ".sh":
-            run_optional_cmd(
-                "shellcheck",
-                [str(target)],
-                cwd=repo_root,
-                label="shellcheck",
-                findings=findings,
-                skipped=skipped,
-                deadline=deadline,
-            )
-
-        # 3. Validate plugin manifest/skills when a public SKILL.md changes
-        if is_public_skill and target.name == "SKILL.md":
-            run_optional_cmd(
-                "agy",
-                ["plugin", "validate", "--strict"],
-                cwd=repo_root,
-                label="agy plugin validate --strict",
-                findings=findings,
-                skipped=skipped,
-                deadline=deadline,
-            )
-
-    elif rel_posix == "plugin.json":
-        check_json_file(target, required_non_empty_keys=("name", "version"), findings=findings)
+    if is_public_skill and target.name == "SKILL.md":
         run_optional_cmd(
             "agy",
             ["plugin", "validate", "--strict"],
@@ -391,32 +391,84 @@ def main() -> int:
             deadline=deadline,
         )
 
-    elif rel_posix == ".agents/hooks.json":
+
+def _lint_hook_file(
+    target: Path,
+    *,
+    repo_root: Path,
+    findings: list[tuple[str, str]],
+    skipped: list[str],
+    deadline: float,
+) -> None:
+    """Lint files under .agents/hooks/."""
+    suffix = target.suffix.lower()
+    if suffix == ".py":
+        check_python_file(target, repo_root=repo_root, findings=findings, skipped=skipped, deadline=deadline)
+    elif suffix == ".sh":
+        run_optional_cmd(
+            "shellcheck",
+            [str(target)],
+            cwd=repo_root,
+            label="shellcheck",
+            findings=findings,
+            skipped=skipped,
+            deadline=deadline,
+        )
+
+
+def _dispatch_checks(
+    target: Path,
+    rel_path: Path,
+    *,
+    repo_root: Path,
+    findings: list[tuple[str, str]],
+    skipped: list[str],
+    deadline: float,
+) -> None:
+    """Dispatch target-specific linters for repo files."""
+    rel_posix = rel_path.as_posix()
+    rel_parts = rel_path.parts
+    suffix = target.suffix.lower()
+
+    skill_dir, is_public_skill = find_skill_dir(rel_parts, repo_root)
+    if skill_dir is not None:
+        _lint_skill_file(
+            target,
+            skill_dir,
+            is_public_skill=is_public_skill,
+            repo_root=repo_root,
+            findings=findings,
+            skipped=skipped,
+            deadline=deadline,
+        )
+        return
+
+    if rel_posix == "plugin.json":
+        check_json_file(target, required_non_empty_keys=("name", "version"), findings=findings)
+        run_optional_cmd(
+            "agy",
+            ["plugin", "validate", "--strict"],
+            cwd=repo_root,
+            label="agy plugin validate --strict",
+            findings=findings,
+            skipped=skipped,
+            deadline=deadline,
+        )
+        return
+
+    if rel_posix == ".agents/hooks.json":
         check_json_file(target, findings=findings)
+        return
 
-    elif len(rel_parts) >= 3 and rel_parts[0] == ".agents" and rel_parts[1] == "hooks":
-        if suffix == ".py":
-            check_python_file(target, repo_root=repo_root, findings=findings, skipped=skipped, deadline=deadline)
-        elif suffix == ".sh":
-            run_optional_cmd(
-                "shellcheck",
-                [str(target)],
-                cwd=repo_root,
-                label="shellcheck",
-                findings=findings,
-                skipped=skipped,
-                deadline=deadline,
-            )
-        else:
-            return emit({})
+    if len(rel_parts) >= 3 and rel_parts[0] == ".agents" and rel_parts[1] == "hooks":
+        _lint_hook_file(target, repo_root=repo_root, findings=findings, skipped=skipped, deadline=deadline)
+        return
 
-    elif len(rel_parts) >= 2 and rel_parts[0] == "tests":
-        if suffix == ".py":
-            check_python_file(target, repo_root=repo_root, findings=findings, skipped=skipped, deadline=deadline)
-        else:
-            return emit({})
+    if len(rel_parts) >= 2 and rel_parts[0] == "tests" and suffix == ".py":
+        check_python_file(target, repo_root=repo_root, findings=findings, skipped=skipped, deadline=deadline)
+        return
 
-    elif (
+    if (
         len(rel_parts) >= 3
         and rel_parts[0] == ".github"
         and rel_parts[1] == "workflows"
@@ -432,13 +484,14 @@ def main() -> int:
             deadline=deadline,
         )
 
-    else:
-        # Non-target file: fast skip
-        return emit({})
 
-    if not findings:
-        return emit({})
-
+def _format_findings_message(
+    rel_posix: str,
+    tool_name: str,
+    findings: list[tuple[str, str]],
+    skipped: list[str],
+) -> str:
+    """Format lint findings into the overwriteResult message."""
     sections = [f"Saved {rel_posix} via {tool_name}, but auto-lint reported issues:"]
     for label, output in findings:
         sections.append(f"[{label}]\n{output}")
@@ -452,7 +505,37 @@ def main() -> int:
     message = "\n\n".join(sections)
     if len(message) > MAX_OUTPUT_CHARS:
         message = message[:MAX_OUTPUT_CHARS] + "\n... (output truncated)"
+    return message
 
+
+def main() -> int:
+    parsed = _parse_hook_request()
+    if parsed is None:
+        return emit({})
+
+    tool_name, raw_path, payload = parsed
+    repo_root = Path(__file__).resolve().parents[2]
+    target = resolve_target(raw_path, payload, repo_root)
+    if target is None:
+        return emit({})
+
+    rel_path = target.relative_to(repo_root)
+    findings: list[tuple[str, str]] = []
+    skipped: list[str] = []
+    deadline = time.monotonic() + TOTAL_BUDGET_SECS
+
+    _dispatch_checks(
+        target,
+        rel_path,
+        repo_root=repo_root,
+        findings=findings,
+        skipped=skipped,
+        deadline=deadline,
+    )
+    if not findings:
+        return emit({})
+
+    message = _format_findings_message(rel_path.as_posix(), tool_name, findings, skipped)
     return emit({"overwriteResult": message})
 
 
