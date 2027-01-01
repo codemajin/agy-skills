@@ -96,12 +96,10 @@ MAX_EXTENDS_DEPTH = 20
 
 
 def _resolve_candidate_in_root(cand: Path, root_resolved: Path) -> Path | None:
-    try:
+    with contextlib.suppress(OSError, RuntimeError):
         resolved = cand.resolve()
-    except OSError, RuntimeError:
-        return None
-    if resolved.is_file() and resolved.is_relative_to(root_resolved):
-        return resolved
+        if resolved.is_file() and resolved.is_relative_to(root_resolved):
+            return resolved
     return None
 
 
@@ -206,12 +204,12 @@ def detect_ts_version(root: Path) -> str | None:
         pj = d / "node_modules" / name / "package.json"
         if not pj.is_file():
             return None
-        try:
+        with contextlib.suppress(OSError, UnicodeDecodeError, json.JSONDecodeError):
             data = json.loads(pj.read_text(encoding="utf-8"))
-        except OSError, UnicodeDecodeError, json.JSONDecodeError:
-            return None
-        ver = data.get("version") if isinstance(data, dict) else None
-        return ver if isinstance(ver, str) else None
+            ver = data.get("version") if isinstance(data, dict) else None
+            if isinstance(ver, str):
+                return ver
+        return None
 
     d = root.resolve()
     while True:
@@ -707,12 +705,12 @@ def _load_package_scripts(root: Path) -> dict | None:
     pkg = root / "package.json"
     if not pkg.is_file():
         return None
-    try:
+    with contextlib.suppress(OSError, UnicodeDecodeError, json.JSONDecodeError):
         data = json.loads(pkg.read_text(encoding="utf-8"))
-    except OSError, UnicodeDecodeError, json.JSONDecodeError:
-        return None
-    scripts = data.get("scripts") if isinstance(data, dict) else None
-    return scripts if isinstance(scripts, dict) else None
+        scripts = data.get("scripts") if isinstance(data, dict) else None
+        if isinstance(scripts, dict):
+            return scripts
+    return None
 
 
 def find_tsconfigs(root: Path, skip_dirs: set[str] | frozenset[str] = SKIP_DIRS) -> list[Path]:

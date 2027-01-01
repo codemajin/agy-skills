@@ -388,7 +388,7 @@ class Checker(ast.NodeVisitor):
                         self.add(handler, "FA013")
 
     def _check_startup_create_all(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
-        contains_wildcardtup = (
+        is_startup = (
             node.name == "lifespan"
             or any(dotted(d).endswith("asynccontextmanager") for d in node.decorator_list)
             or any(
@@ -400,7 +400,7 @@ class Checker(ast.NodeVisitor):
                 for d in node.decorator_list
             )
         )
-        if not contains_wildcardtup:
+        if not is_startup:
             return
         for n in ast.walk(node):
             if isinstance(n, ast.Call) and call_name(n).endswith("create_all"):

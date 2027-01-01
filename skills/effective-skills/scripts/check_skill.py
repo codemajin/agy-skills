@@ -538,7 +538,7 @@ class Checker:
     def _exists_in_root(self, rel_path: str) -> bool:
         try:
             resolved = (self.root / rel_path).resolve()
-        except OSError, RuntimeError:
+        except (OSError, RuntimeError) as _:
             return False
         return resolved.is_relative_to(self.root.resolve()) and resolved.exists()
 
