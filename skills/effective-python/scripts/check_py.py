@@ -181,7 +181,6 @@ class Checker(ast.NodeVisitor):
         self.loop_depth = 0
         self.str_vars: list[set[str]] = [set()]
         self.list_vars: list[set[str]] = [set()]
-        self.in_finally = 0
         self.handler_stack: list[ast.ExceptHandler] = []
         self.tar_vars: set[str] = set()
 
@@ -312,30 +311,27 @@ class Checker(ast.NodeVisitor):
     visit_AsyncFor = _visit_loop
     visit_While = _visit_loop
 
+    def _record_assigned_value(self, targets: list[ast.expr], value: ast.AST) -> None:
+        if self._is_tar_open(value):
+            self.tar_vars.update(t.id for t in targets if isinstance(t, ast.Name))
+        if self.loop_depth != 0:
+            return
+        is_str = isinstance(value, (ast.Constant, ast.JoinedStr)) and isinstance(getattr(value, "value", ""), str)
+        is_list = isinstance(value, ast.List) or (isinstance(value, ast.Call) and dotted(value.func) == "list")
+        for t in targets:
+            if isinstance(t, ast.Name):
+                if is_str:
+                    self.str_vars[-1].add(t.id)
+                if is_list:
+                    self.list_vars[-1].add(t.id)
+
     def visit_Assign(self, node: ast.Assign) -> None:
-        if self._is_tar_open(node.value):
-            self.tar_vars.update(t.id for t in node.targets if isinstance(t, ast.Name))
-        if self.loop_depth == 0:
-            for t in node.targets:
-                if isinstance(t, ast.Name):
-                    if isinstance(node.value, (ast.Constant, ast.JoinedStr)) and isinstance(
-                        getattr(node.value, "value", ""), str
-                    ):
-                        self.str_vars[-1].add(t.id)
-                    if isinstance(node.value, ast.List) or (
-                        isinstance(node.value, ast.Call) and dotted(node.value.func) == "list"
-                    ):
-                        self.list_vars[-1].add(t.id)
+        self._record_assigned_value(node.targets, node.value)
         self.generic_visit(node)
 
     def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
-        if self.loop_depth == 0 and isinstance(node.target, ast.Name) and node.value is not None:
-            if isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
-                self.str_vars[-1].add(node.target.id)
-            if isinstance(node.value, ast.List) or (
-                isinstance(node.value, ast.Call) and dotted(node.value.func) == "list"
-            ):
-                self.list_vars[-1].add(node.target.id)
+        if node.value is not None:
+            self._record_assigned_value([node.target], node.value)
         self.generic_visit(node)
 
     def visit_AugAssign(self, node: ast.AugAssign) -> None:
@@ -387,11 +383,9 @@ class Checker(ast.NodeVisitor):
             self.handler_stack.append(h)
             self.visit(h)
             self.handler_stack.pop()
-        self.in_finally += 1
         for stmt in node.finalbody:
             self._check_finally(stmt)
             self.visit(stmt)
-        self.in_finally -= 1
 
     def visit_TryStar(self, node: ast.AST) -> None:  # Python 3.11+ except*
         self.visit_Try(node)  # type: ignore[arg-type]  # Try and TryStar share the same fields
@@ -512,8 +506,7 @@ class Checker(ast.NodeVisitor):
         self._check_call(node, name, attr)
         self.generic_visit(node)
 
-    def _check_call(self, node: ast.Call, name: str, attr: str) -> None:
-        # --- correctness
+    def _check_correctness_call(self, node: ast.Call, name: str, attr: str) -> None:
         if name in {"datetime.datetime.utcnow", "datetime.datetime.utcfromtimestamp"} or (
             attr in {"utcnow", "utcfromtimestamp"} and "datetime" in dotted(node.func)
         ):
@@ -544,7 +537,8 @@ class Checker(ast.NodeVisitor):
                     "open() without `encoding` is locale-dependent in Python 3.14 and earlier (mojibake on Windows)",
                     'Specify encoding="utf-8"',
                 )
-        # --- security
+
+    def _check_deserialization_and_eval_call(self, node: ast.Call, name: str) -> None:
         if name in {
             "pickle.load",
             "pickle.loads",
@@ -598,10 +592,9 @@ class Checker(ast.NodeVisitor):
                 f"Dynamic value passed to {name}() (Critical if attacker-controlled input reaches it)",
                 "Use ast.literal_eval, json.loads, or a dedicated parser",
             )
-        if (
-            name.startswith(("subprocess.", "asyncio.create_subprocess_shell"))
-            or name == "asyncio.create_subprocess_shell"
-        ):
+
+    def _check_shell_call(self, node: ast.Call, name: str) -> None:
+        if name.startswith(("subprocess.", "asyncio.create_subprocess_shell")):
             shell = kw(node, "shell")
             dynamic = bool(node.args) and not isinstance(node.args[0], (ast.Constant, ast.List, ast.Tuple))
             if (shell is not None and not is_const(shell.value, False)) or name == "asyncio.create_subprocess_shell":
@@ -637,6 +630,8 @@ class Checker(ast.NodeVisitor):
                 f"{name}() executes commands through a shell",
                 'Use subprocess.run(["cmd", arg], check=True, timeout=...)',
             )
+
+    def _check_http_and_tls_call(self, node: ast.Call, name: str) -> None:
         is_requests = name.startswith("requests.") and name.split(".")[-1] in HTTP_METHODS
         is_urlopen = name in {"urllib.request.urlopen", "urllib2.urlopen"}
         if (is_requests or is_urlopen) and kw(node, "timeout") is None and not has_kwargs_splat(node):
@@ -685,6 +680,8 @@ class Checker(ast.NodeVisitor):
                 f"{name}() does not verify TLS certificates",
                 "Use ssl.create_default_context()",
             )
+
+    def _check_crypto_and_io_security_call(self, node: ast.Call, name: str, attr: str) -> None:
         if attr in {"extractall", "extract"} and kw(node, "filter") is None and self._is_tar_receiver(node):
             sev = "high" if self.target < (3, 14) else "medium"
             self.add(
@@ -754,6 +751,13 @@ class Checker(ast.NodeVisitor):
                 "tempfile.mktemp() is vulnerable to race conditions (deprecated)",
                 "Use NamedTemporaryFile, mkstemp, or TemporaryDirectory",
             )
+
+    def _check_call(self, node: ast.Call, name: str, attr: str) -> None:
+        self._check_correctness_call(node, name, attr)
+        self._check_deserialization_and_eval_call(node, name)
+        self._check_shell_call(node, name)
+        self._check_http_and_tls_call(node, name)
+        self._check_crypto_and_io_security_call(node, name, attr)
         if (
             attr in {"execute", "executemany", "executescript", "raw", "text"}
             and node.args
@@ -768,7 +772,6 @@ class Checker(ast.NodeVisitor):
                 "SQL query built with f-string / % / format / + (SQL injection risk)",
                 'Use parameterized queries: cur.execute("... WHERE id = ?", (uid,))',
             )
-        # --- concurrency
         if name == "time.sleep" and self.in_async():
             self.add(
                 "PY040",
@@ -779,7 +782,7 @@ class Checker(ast.NodeVisitor):
                 "Use `await asyncio.sleep(...)`",
             )
         # --- style
-        if attr in LOG_METHODS and node.args and isinstance(node.args[0], ast.JoinedStr):
+        if attr in LOG_METHODS and node.args:
             recv = dotted(node.func.value) if isinstance(node.func, ast.Attribute) else ""
             if "log" in recv.lower():
                 arg_i = 1 if attr == "log" else 0
@@ -918,17 +921,27 @@ def check_pyproject(path: Path) -> tuple[list[Finding], tuple[int, int] | None]:
 
 
 # ---------------------------------------------------------------- traversal
-def iter_py(paths: list[Path], excludes: list[str]) -> list[Path]:
+def collect_python_files(paths: list[Path], excludes: list[str]) -> list[Path]:
     files: list[Path] = []
     for root in paths:
         if root.is_file():
             files.append(root)
             continue
+        root_resolved = root.resolve()
         for p in sorted(root.rglob("*.py")):
-            if any(part in SKIP_DIRS for part in p.parts):
+            rel_path = p.relative_to(root)
+            if any(part in SKIP_DIRS for part in rel_path.parts):
                 continue
-            rel = str(p.relative_to(root))
+            rel = str(rel_path)
             if any(fnmatch.fnmatch(rel, pat) or fnmatch.fnmatch(p.name, pat) for pat in excludes):
+                continue
+            try:
+                resolved = p.resolve()
+            except (OSError, RuntimeError) as exc:
+                print(f"warning: skipping unresolvable path {p}: {exc}", file=sys.stderr)
+                continue
+            if not resolved.is_relative_to(root_resolved):
+                print(f"warning: skipping symlink outside root: {p}", file=sys.stderr)
                 continue
             files.append(p)
     return files
@@ -948,6 +961,76 @@ def parse_version(s: str) -> tuple[int, int]:
     if not m:
         raise argparse.ArgumentTypeError(f"Specify version in X.Y format (e.g., 3.12): {s!r}")
     return int(m.group(1)), int(m.group(2))
+
+
+def _scan_python_files(files: list[Path], target: tuple[int, int]) -> tuple[list[Finding], bool]:
+    findings: list[Finding] = []
+    parse_failed = False
+    for f in files:
+        try:
+            src = f.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            print(f"error: cannot read {f}: {exc}", file=sys.stderr)
+            parse_failed = True
+            continue
+        try:
+            tree = ast.parse(src, filename=str(f))
+        except (SyntaxError, ValueError) as exc:
+            lineno = exc.lineno or 0 if isinstance(exc, SyntaxError) else 0
+            msg = exc.msg if isinstance(exc, SyntaxError) else str(exc)
+            findings.append(
+                Finding(
+                    "PY000",
+                    "high",
+                    "Item 6",
+                    str(f),
+                    lineno,
+                    f"Cannot parse with Python {sys.version_info.major}.{sys.version_info.minor}: {msg}",
+                    "Fix the syntax error, or run check_py.py with the target Python version if using newer syntax",
+                )
+            )
+            parse_failed = True
+            continue
+        AssignTagger().visit(tree)
+        is_test = f.name.startswith("test_") or "tests" in f.parts
+        c = Checker(str(f), target, is_test)
+        c.visit(tree)
+        findings.extend(c.findings)
+    return findings, parse_failed
+
+
+def _render_report(
+    fmt: str,
+    target: tuple[int, int],
+    file_count: int,
+    pyproject: Path | None,
+    shown: list[Finding],
+) -> None:
+    if fmt == "json":
+        print(
+            json.dumps(
+                {
+                    "target_version": f"{target[0]}.{target[1]}",
+                    "python": f"{sys.version_info.major}.{sys.version_info.minor}",
+                    "files": file_count,
+                    "pyproject": str(pyproject) if pyproject else None,
+                    "findings": [asdict(x) for x in shown],
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        return
+    print(
+        f"# check_py: target Python {target[0]}.{target[1]} / parsed with Python "
+        f"{sys.version_info.major}.{sys.version_info.minor} / {file_count} files"
+        + (f" / {pyproject}" if pyproject else "")
+    )
+    print("# Findings are heuristic candidates; evaluate in context.")
+    for x in shown:
+        print(f"[{x.severity.upper()}] {x.id} {x.file}:{x.line} ({x.item}) {x.message}\n    -> {x.fix}")
+    counts = {s: sum(1 for x in shown if x.severity == s) for s in reversed(SEVERITIES)}
+    print(f"# Total {len(shown)}: " + ", ".join(f"{k} {v}" for k, v in counts.items()))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -985,66 +1068,15 @@ def main(argv: list[str] | None = None) -> int:
         findings.extend(pf)
     target = args.target_version or lower or (sys.version_info.major, sys.version_info.minor)
 
-    parse_failed = False
-    files = iter_py(args.paths, args.exclude)
-    for f in files:
-        try:
-            src = f.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError) as exc:
-            print(f"error: cannot read {f}: {exc}", file=sys.stderr)
-            parse_failed = True
-            continue
-        try:
-            tree = ast.parse(src, filename=str(f))
-        except SyntaxError as exc:
-            findings.append(
-                Finding(
-                    "PY000",
-                    "high",
-                    "Item 6",
-                    str(f),
-                    exc.lineno or 0,
-                    f"Cannot parse with Python {sys.version_info.major}.{sys.version_info.minor}: {exc.msg}",
-                    "Fix the syntax error, or run check_py.py with the target Python version if using newer syntax",
-                )
-            )
-            parse_failed = True
-            continue
-        AssignTagger().visit(tree)
-        is_test = f.name.startswith("test_") or "tests" in f.parts
-        c = Checker(str(f), target, is_test)
-        c.visit(tree)
-        findings.extend(c.findings)
+    files = collect_python_files(args.paths, args.exclude)
+    file_findings, parse_failed = _scan_python_files(files, target)
+    findings.extend(file_findings)
 
     min_i = SEVERITIES.index(args.min_severity)
     shown = [x for x in findings if SEVERITIES.index(x.severity) >= min_i]
     shown.sort(key=lambda x: (-SEVERITIES.index(x.severity), x.file, x.line))
+    _render_report(args.format, target, len(files), pyproject, shown)
 
-    if args.format == "json":
-        print(
-            json.dumps(
-                {
-                    "target_version": f"{target[0]}.{target[1]}",
-                    "python": f"{sys.version_info.major}.{sys.version_info.minor}",
-                    "files": len(files),
-                    "pyproject": str(pyproject) if pyproject else None,
-                    "findings": [asdict(x) for x in shown],
-                },
-                ensure_ascii=False,
-                indent=2,
-            )
-        )
-    else:
-        print(
-            f"# check_py: target Python {target[0]}.{target[1]} / parsed with Python "
-            f"{sys.version_info.major}.{sys.version_info.minor} / {len(files)} files"
-            + (f" / {pyproject}" if pyproject else "")
-        )
-        print("# Findings are heuristic candidates; evaluate in context.")
-        for x in shown:
-            print(f"[{x.severity.upper()}] {x.id} {x.file}:{x.line} ({x.item}) {x.message}\n    -> {x.fix}")
-        counts = {s: sum(1 for x in shown if x.severity == s) for s in reversed(SEVERITIES)}
-        print(f"# Total {len(shown)}: " + ", ".join(f"{k} {v}" for k, v in counts.items()))
     if parse_failed:
         return 2
     return 1 if shown else 0

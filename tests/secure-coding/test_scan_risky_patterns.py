@@ -133,6 +133,22 @@ class TestCoreRules:
         assert "ok.py" in found_files
         assert "index.js" not in found_files
 
+    def test_secret_findings_redact_code_and_skip_outside_symlinks(self, tmp_path: Path) -> None:
+        secret_findings = _scan(tmp_path, "secrets.py", 'SECRET_KEY = "supersecret123"\n')
+        assert any(f.rule == "secret.hardcoded-assignment" and f.code == "<redacted>" for f in secret_findings)
+
+        outside = tmp_path / "outside.py"
+        outside.write_text('SECRET_KEY = "leaked_secret_value"\n', encoding="utf-8")
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        (repo / "safe.py").write_text("x = 1\n", encoding="utf-8")
+        (repo / "escape.py").symlink_to(outside)
+
+        found_names = [Path(p).name for p in mod.iter_files([str(repo)])]
+        assert "safe.py" in found_names
+        assert "escape.py" not in found_names
+        assert "outside.py" not in found_names
+
 
 class TestCLI:
     def test_json_output_min_severity_and_always_exits_zero(self, tmp_path: Path) -> None:

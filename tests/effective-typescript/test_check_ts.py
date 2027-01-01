@@ -51,6 +51,34 @@ class TestHelpers:
         mod.load_tsconfig(tmp_path / "tsconfig.a.json", cycle_notes)
         assert any("Circular extends" in n for n in cycle_notes)
 
+    def test_diamond_extends_and_traversal_confinement(self, tmp_path: Path) -> None:
+        outside = tmp_path / "outside.json"
+        outside.write_text(json.dumps({"compilerOptions": {"strict": True}}), encoding="utf-8")
+        project = tmp_path / "proj"
+        write_files(
+            project,
+            {
+                "tsconfig.base.json": json.dumps({"compilerOptions": {"strict": True}}),
+                "tsconfig.a.json": json.dumps({"extends": "./tsconfig.base.json", "compilerOptions": {"noEmit": True}}),
+                "tsconfig.b.json": json.dumps(
+                    {"extends": "./tsconfig.base.json", "compilerOptions": {"skipLibCheck": True}}
+                ),
+                "tsconfig.diamond.json": json.dumps({"extends": ["./tsconfig.a.json", "./tsconfig.b.json"]}),
+                "tsconfig.escape.json": json.dumps({"extends": "../outside.json"}),
+            },
+        )
+        diamond_notes: list[str] = []
+        opts, _ = mod.load_tsconfig(project / "tsconfig.diamond.json", diamond_notes, root=project)
+        assert opts["strict"] is True
+        assert opts["noEmit"] is True
+        assert opts["skipLibCheck"] is True
+        assert diamond_notes == []
+
+        escape_notes: list[str] = []
+        esc_opts, _ = mod.load_tsconfig(project / "tsconfig.escape.json", escape_notes, root=project)
+        assert esc_opts == {}
+        assert any("Could not resolve extends" in n for n in escape_notes)
+
     def test_blank_code_preserves_lines_and_blanks_strings_and_comments(self) -> None:
         src = 'const s = "as any"; // as any\n/* enum X {} */\nconst x = 1 as any;\n'
         blanked = mod.blank_code(src)

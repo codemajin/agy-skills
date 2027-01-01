@@ -23,6 +23,7 @@ Exit codes: 0 = no findings >= min-severity / 1 = findings reported / 2 = argume
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -91,91 +92,139 @@ def load_jsonc(path: Path) -> dict:
     return data
 
 
-def resolve_extends(spec: str, base_dir: Path) -> Path | None:
-    if spec.startswith((".", "/")):
-        p = (base_dir / spec).resolve()
+MAX_EXTENDS_DEPTH = 20
+
+
+def _resolve_candidate_in_root(cand: Path, root_resolved: Path) -> Path | None:
+    with contextlib.suppress(OSError, RuntimeError):
+        resolved = cand.resolve()
+        if resolved.is_file() and resolved.is_relative_to(root_resolved):
+            return resolved
+    return None
+
+
+def resolve_extends(spec: str, base_dir: Path, root: Path | None = None) -> Path | None:
+    if not isinstance(spec, str) or not spec or "\x00" in spec:
+        return None
+    root_resolved = (root or base_dir).resolve()
+    if spec.startswith("."):
+        p = base_dir / spec
         for cand in (p, p.with_name(p.name + ".json"), p / "tsconfig.json"):
-            if cand.is_file():
-                return cand
+            hit = _resolve_candidate_in_root(cand, root_resolved)
+            if hit is not None:
+                return hit
+        return None
+    if spec.startswith("/") or ".." in Path(spec).parts:
         return None
     d = base_dir.resolve()
-    while True:
+    while d.is_relative_to(root_resolved):
         nm = d / "node_modules" / spec
         for cand in (nm, nm.with_name(nm.name + ".json"), nm / "tsconfig.json"):
-            if cand.is_file():
-                return cand
-        if d.parent == d:
-            return None
+            hit = _resolve_candidate_in_root(cand, root_resolved)
+            if hit is not None:
+                return hit
+        if d == root_resolved or d.parent == d:
+            break
         d = d.parent
+    return None
 
 
-def load_tsconfig(path: Path, notes: list[str], seen: set[Path] | None = None) -> tuple[dict, dict]:
+def load_tsconfig(
+    path: Path,
+    notes: list[str],
+    seen: set[Path] | frozenset[Path] | None = None,
+    root: Path | None = None,
+    depth: int = 0,
+) -> tuple[dict, dict]:
     """Return (merged compilerOptions, map of each option key to the file that defined it)."""
-    seen = seen or set()
+    seen_paths = frozenset(seen) if seen else frozenset()
     path = path.resolve()
-    if path in seen:
+    root_dir = root or path.parent
+    if path in seen_paths:
         notes.append(f"Circular extends detected: {path}")
         return {}, {}
-    seen.add(path)
+    if depth >= MAX_EXTENDS_DEPTH:
+        notes.append(f"Max extends depth ({MAX_EXTENDS_DEPTH}) reached at {path}")
+        return {}, {}
+    next_seen = seen_paths | {path}
     data = load_jsonc(path)
     opts: dict = {}
     origin: dict = {}
     ext = data.get("extends")
-    for spec in [ext] if isinstance(ext, str) else ext or []:
-        target = resolve_extends(spec, path.parent)
+    specs = [ext] if isinstance(ext, str) else (ext if isinstance(ext, list) else [])
+    for spec in specs:
+        if not isinstance(spec, str):
+            notes.append(f"Invalid extends entry in {path.name}; skipped")
+            continue
+        target = resolve_extends(spec, path.parent, root_dir)
         if target is None:
             notes.append(f"Could not resolve extends '{spec}' (in {path.name}); its options were not checked")
             continue
-        o, g = load_tsconfig(target, notes, seen)
+        o, g = load_tsconfig(target, notes, next_seen, root_dir, depth + 1)
         opts.update(o)
         origin.update(g)
-    for k, v in (data.get("compilerOptions") or {}).items():
-        opts[k] = v
-        origin[k] = str(path)
+    compiler_opts = data.get("compilerOptions")
+    if isinstance(compiler_opts, dict):
+        for k, v in compiler_opts.items():
+            opts[k] = v
+            origin[k] = str(path)
     return opts, origin
 
 
 # ---------------------------------------------------------------- versions
+def _detect_ts_from_package_json(pkg: Path) -> str | None:
+    if not pkg.is_file():
+        return None
+    with contextlib.suppress(OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
+        p = json.loads(pkg.read_text(encoding="utf-8"))
+        if not isinstance(p, dict):
+            return None
+        deps_raw = p.get("dependencies")
+        dev_raw = p.get("devDependencies")
+        deps: dict[str, object] = {}
+        if isinstance(deps_raw, dict):
+            deps.update(deps_raw)
+        if isinstance(dev_raw, dict):
+            deps.update(dev_raw)
+        native, ts = deps.get("@typescript/native"), deps.get("typescript")
+
+        def clean(v: object) -> str | None:
+            return re.sub(r"^npm:(@typescript/typescript6|typescript)@", "", str(v)) if v else None
+
+        if native or ts:
+            return f"{clean(native)} (tsc) / {clean(ts)} (typescript API)" if native and ts else clean(native or ts)
+    return None
+
+
 def detect_ts_version(root: Path) -> str | None:
     """Return the tsc version used for type checking. Prefers @typescript/native (TS 7 alias),
     and reports both when typescript is aliased to @typescript/typescript6."""
 
     def installed(d: Path, name: str) -> str | None:
         pj = d / "node_modules" / name / "package.json"
-        try:
-            return json.loads(pj.read_text())["version"] if pj.is_file() else None
-        except Exception:
+        if not pj.is_file():
             return None
+        with contextlib.suppress(OSError, UnicodeDecodeError, json.JSONDecodeError):
+            data = json.loads(pj.read_text(encoding="utf-8"))
+            ver = data.get("version") if isinstance(data, dict) else None
+            if isinstance(ver, str):
+                return ver
+        return None
 
     d = root.resolve()
     while True:
         native, ts = installed(d, "@typescript/native"), installed(d, "typescript")
         if native or ts:
             return f"{native} (tsc) / {ts} (typescript API)" if native and ts and native != ts else (native or ts)
-        pkg = d / "package.json"
-        if pkg.is_file():
-            try:
-                p = json.loads(pkg.read_text())
-                deps = {**(p.get("dependencies") or {}), **(p.get("devDependencies") or {})}
-                native, ts = deps.get("@typescript/native"), deps.get("typescript")
-
-                def clean(v):
-                    return re.sub(r"^npm:(@typescript/typescript6|typescript)@", "", str(v)) if v else None
-
-                if native or ts:
-                    return (
-                        f"{clean(native)} (tsc) / {clean(ts)} (typescript API)"
-                        if native and ts
-                        else clean(native or ts)
-                    )
-            except OSError, ValueError:
-                pass
+        from_pkg = _detect_ts_from_package_json(d / "package.json")
+        if from_pkg is not None:
+            return from_pkg
         if d.parent == d:
             return None
         d = d.parent
 
 
-def major_of(v: str | None) -> int | None:
+def parse_major_version(v: str | None) -> int | None:
     if not v:
         return None
     m = re.search(r"(\d+)\.", v) or re.search(r"(\d+)", v)
@@ -183,7 +232,7 @@ def major_of(v: str | None) -> int | None:
 
 
 # ---------------------------------------------------------------- tsconfig rules
-REMOVED_IN_7 = {
+REMOVED_IN_TS_7_0 = {
     # option: (bad predicate, fix)
     "target": (
         lambda v: str(v).lower() in {"es3", "es5"},
@@ -208,7 +257,7 @@ REMOVED_IN_7 = {
     "outFile": (lambda v: v is not None, "Use a bundler instead"),
     "out": (lambda v: v is not None, "Remove (use outDir or a bundler)"),
 }
-REMOVED_IN_55 = [
+REMOVED_IN_TS_5_5 = [
     "importsNotUsedAsValues",
     "preserveValueImports",
     "suppressExcessPropertyErrors",
@@ -231,16 +280,8 @@ STRICT_FAMILY = [
 ]
 
 
-def check_tsconfig(cfg_path: Path, root: Path, ts_major: int | None, notes: list[str]) -> list[Finding]:
-    f: list[Finding] = []
-    opts, origin = load_tsconfig(cfg_path, notes)
-    rel = lambda k: os.path.relpath(origin.get(k, str(cfg_path)), root)  # noqa: E731
-    shown = os.path.relpath(cfg_path, root)
-
-    def add(id_, sev, item, key, msg, fix):
-        f.append(Finding(id_, sev, item, rel(key) if key else shown, 0, msg, fix))
-
-    for k, (bad, fix) in REMOVED_IN_7.items():
+def _check_removed_and_deprecated_opts(opts: dict, add) -> None:
+    for k, (bad, fix) in REMOVED_IN_TS_7_0.items():
         if k in opts and bad(opts[k]):
             add(
                 "TSC001",
@@ -250,7 +291,7 @@ def check_tsconfig(cfg_path: Path, root: Path, ts_major: int | None, notes: list
                 f"`{k}: {json.dumps(opts[k])}` is deprecated in TS 6.0 and removed in TS 7.0",
                 fix,
             )
-    for k in REMOVED_IN_55:
+    for k in REMOVED_IN_TS_5_5:
         if k in opts:
             add(
                 "TSC002",
@@ -287,6 +328,8 @@ def check_tsconfig(cfg_path: Path, root: Path, ts_major: int | None, notes: list
             "Replace deprecated options first, then remove this flag",
         )
 
+
+def _check_strict_opts(opts: dict, ts_major: int | None, add) -> None:
     strict = opts.get("strict")
     if strict is False:
         add(
@@ -327,6 +370,8 @@ def check_tsconfig(cfg_path: Path, root: Path, ts_major: int | None, notes: list
                 "Restore to true; if migrating, document a cleanup plan",
             )
 
+
+def _check_recommended_and_module_opts(opts: dict, ts_major: int | None, add) -> None:
     recommended = [
         ("noUncheckedIndexedAccess", "medium", "7", "include undefined on indexed access"),
         ("verbatimModuleSyntax", "low", "8", "require import type for type-only imports"),
@@ -399,6 +444,20 @@ def check_tsconfig(cfg_path: Path, root: Path, ts_major: int | None, notes: list
             f"Looks like Node direct .ts execution (module {mod} + allowImportingTsExtensions) without `erasableSyntaxOnly`",
             'Set "erasableSyntaxOnly": true to catch syntax unsupported by type stripping (enum, parameter properties, etc.)',
         )
+
+
+def check_tsconfig(cfg_path: Path, root: Path, ts_major: int | None, notes: list[str]) -> list[Finding]:
+    f: list[Finding] = []
+    opts, origin = load_tsconfig(cfg_path, notes, root=root)
+    shown = os.path.relpath(cfg_path, root)
+
+    def add(id_, sev, item, key, msg, fix):
+        loc = os.path.relpath(origin.get(key, str(cfg_path)), root) if key else shown
+        f.append(Finding(id_, sev, item, loc, 0, msg, fix))
+
+    _check_removed_and_deprecated_opts(opts, add)
+    _check_strict_opts(opts, ts_major, add)
+    _check_recommended_and_module_opts(opts, ts_major, add)
     return f
 
 
@@ -554,14 +613,25 @@ TS_IGNORE = re.compile(r"^[ \t]*(?://|/\*+)\s*@ts-(ignore|nocheck)\b", re.M)
 TS_EXPECT = re.compile(r"^[ \t]*//\s*@ts-expect-error\b(.*)$", re.M)
 
 
-def iter_sources(root: Path, max_files: int):
+def iter_sources(root: Path, max_files: int, skip_dirs: set[str] | frozenset[str] = SKIP_DIRS):
     count = 0
-    for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".")]
+    root_resolved = root.resolve()
+    for dirpath, dirnames, filenames in os.walk(root_resolved):
+        dirnames[:] = [
+            d for d in dirnames if d not in skip_dirs and not d.startswith(".") and not (Path(dirpath) / d).is_symlink()
+        ]
         for name in sorted(filenames):
             p = Path(dirpath) / name
             if p.suffix in SOURCE_EXTS and not name.endswith(".d.ts"):
-                yield p
+                try:
+                    resolved = p.resolve()
+                except (OSError, RuntimeError) as exc:
+                    print(f"warning: skipping unresolvable path {p}: {exc}", file=sys.stderr)
+                    continue
+                if not resolved.is_relative_to(root_resolved):
+                    print(f"warning: skipping symlink outside root: {p}", file=sys.stderr)
+                    continue
+                yield resolved
                 count += 1
                 if count >= max_files:
                     return
@@ -631,22 +701,91 @@ def check_source(path: Path, root: Path) -> list[Finding]:
 ERASABLE_IDS = {"SRC001", "SRC004", "SRC010"}
 
 
-def _scripts(root: Path) -> dict | None:
+def _load_package_scripts(root: Path) -> dict | None:
     pkg = root / "package.json"
-    try:
-        return json.loads(pkg.read_text()).get("scripts") if pkg.is_file() else None
-    except Exception:
+    if not pkg.is_file():
         return None
+    with contextlib.suppress(OSError, UnicodeDecodeError, json.JSONDecodeError):
+        data = json.loads(pkg.read_text(encoding="utf-8"))
+        scripts = data.get("scripts") if isinstance(data, dict) else None
+        if isinstance(scripts, dict):
+            return scripts
+    return None
 
 
-def find_tsconfigs(root: Path) -> list[Path]:
+def find_tsconfigs(root: Path, skip_dirs: set[str] | frozenset[str] = SKIP_DIRS) -> list[Path]:
     found = []
-    for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".")]
+    root_resolved = root.resolve()
+    for dirpath, dirnames, filenames in os.walk(root_resolved):
+        dirnames[:] = [
+            d for d in dirnames if d not in skip_dirs and not d.startswith(".") and not (Path(dirpath) / d).is_symlink()
+        ]
         for name in sorted(filenames):
             if re.fullmatch(r"tsconfig(\.[\w-]+)?\.json", name):
-                found.append(Path(dirpath) / name)
+                cand = Path(dirpath) / name
+                try:
+                    resolved = cand.resolve()
+                except (OSError, RuntimeError) as exc:
+                    print(f"warning: skipping unresolvable path {cand}: {exc}", file=sys.stderr)
+                    continue
+                if resolved.is_relative_to(root_resolved):
+                    found.append(resolved)
     return found
+
+
+def _elevate_node_direct_findings(root: Path, findings: list[Finding], notes: list[str]) -> None:
+    node_direct = any(x.id == "TSC032" for x in findings) or any(
+        re.search(r"(?:^|\s|&&)node\s+(?:--[\w-]+\s+)*[\w./-]+\.[mc]?ts\b", str(s))
+        for s in (_load_package_scripts(root) or {}).values()
+    )
+    if not node_direct:
+        return
+    for x in findings:
+        if x.id in ERASABLE_IDS:
+            x.severity = "critical"
+            x.message += " (throws ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX on load under Node type stripping)"
+    notes.append("Detected Node direct .ts execution; elevated non-erasable syntax findings to critical")
+
+
+def _render_output(
+    fmt: str,
+    ts_version: str | None,
+    configs: list[Path],
+    root: Path,
+    scanned: int,
+    notes: list[str],
+    shown: list[Finding],
+) -> None:
+    if fmt == "json":
+        print(
+            json.dumps(
+                {
+                    "typescript_version": ts_version,
+                    "tsconfigs": [os.path.relpath(c, root) for c in configs],
+                    "source_files_scanned": scanned,
+                    "notes": notes,
+                    "heuristic": True,
+                    "findings": [asdict(x) for x in shown],
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        return
+    print(
+        f"TypeScript: {ts_version or 'unknown'} / tsconfig: {len(configs)} / sources: {scanned} files (excluding .d.ts)"
+    )
+    for n in notes:
+        print(f"note: {n}")
+    for x in shown:
+        loc = f"{x.file}:{x.line}" if x.line else x.file
+        print(f"[{x.severity.upper():8}] {x.id} Item{x.item:>3} {loc}\n    {x.message}\n    -> {x.fix}")
+    counts = {s: sum(1 for x in shown if x.severity == s) for s in reversed(SEVERITIES)}
+    print(
+        "Total: "
+        + ", ".join(f"{k} {v}" for k, v in counts.items())
+        + " (source checks are heuristic; judge in context)"
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -671,17 +810,17 @@ def main(argv: list[str] | None = None) -> int:
         "--max-files", type=int, default=5000, help="Maximum number of source files to scan (default: 5000)"
     )
     a = ap.parse_args(argv)
-    SKIP_DIRS.update(a.exclude)
+    skip_dirs = SKIP_DIRS | set(a.exclude)
 
     target = Path(a.target)
     if not target.exists():
         print(f"error: {target} not found", file=sys.stderr)
         return 2
     root = target if target.is_dir() else target.parent
-    configs = [target] if target.is_file() else find_tsconfigs(root)
+    configs = [target] if target.is_file() else find_tsconfigs(root, skip_dirs)
     notes: list[str] = []
     ts_version = detect_ts_version(root)
-    ts_major = major_of(ts_version)
+    ts_major = parse_major_version(ts_version)
     findings: list[Finding] = []
     try:
         for c in configs:
@@ -693,55 +832,20 @@ def main(argv: list[str] | None = None) -> int:
         notes.append("No tsconfig*.json files found")
     scanned = 0
     if not a.no_source and target.is_dir():
-        for p in iter_sources(root, a.max_files):
-            findings += check_source(p, root)
+        for p in iter_sources(root, a.max_files, skip_dirs):
+            try:
+                findings += check_source(p, root)
+            except OSError as e:
+                print(f"warning: skipping unreadable file {p}: {e}", file=sys.stderr)
+                continue
             scanned += 1
 
-    node_direct = any(x.id == "TSC032" for x in findings) or any(
-        re.search(r"(?:^|\s|&&)node\s+(?:--[\w-]+\s+)*[\w./-]+\.[mc]?ts\b", str(s))
-        for s in (_scripts(root) or {}).values()
-    )
-    if node_direct:
-        for x in findings:
-            if x.id in ERASABLE_IDS:
-                x.severity = "critical"
-                x.message += " (throws ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX on load under Node type stripping)"
-        notes.append("Detected Node direct .ts execution; elevated non-erasable syntax findings to critical")
+    _elevate_node_direct_findings(root, findings, notes)
 
     floor = SEVERITIES.index(a.min_severity)
     shown = [x for x in findings if SEVERITIES.index(x.severity) >= floor]
     shown.sort(key=lambda x: (-SEVERITIES.index(x.severity), x.file, x.line, x.id))
-
-    if a.format == "json":
-        print(
-            json.dumps(
-                {
-                    "typescript_version": ts_version,
-                    "tsconfigs": [os.path.relpath(c, root) for c in configs],
-                    "source_files_scanned": scanned,
-                    "notes": notes,
-                    "heuristic": True,
-                    "findings": [asdict(x) for x in shown],
-                },
-                ensure_ascii=False,
-                indent=2,
-            )
-        )
-    else:
-        print(
-            f"TypeScript: {ts_version or 'unknown'} / tsconfig: {len(configs)} / sources: {scanned} files (excluding .d.ts)"
-        )
-        for n in notes:
-            print(f"note: {n}")
-        for x in shown:
-            loc = f"{x.file}:{x.line}" if x.line else x.file
-            print(f"[{x.severity.upper():8}] {x.id} Item{x.item:>3} {loc}\n    {x.message}\n    -> {x.fix}")
-        counts = {s: sum(1 for x in shown if x.severity == s) for s in reversed(SEVERITIES)}
-        print(
-            "Total: "
-            + ", ".join(f"{k} {v}" for k, v in counts.items())
-            + " (source checks are heuristic; judge in context)"
-        )
+    _render_output(a.format, ts_version, configs, root, scanned, notes, shown)
     return 1 if shown else 0
 
 
