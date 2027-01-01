@@ -12,5 +12,6 @@ description: "Authoring conventions, Antigravity CLI constraints, and verificati
 - **No Variable Substitution**: Do not use `$ARGUMENTS`, `$0`, `$1`, or `${CLAUDE_SKILL_DIR}` (`SK033`).
 - **Bundled Scripts (`scripts/*.py`)**: Keep scripts non-interactive with `--help` and clear exit codes; verify syntax with `py_compile` using `cfile="/tmp/check.pyc"` (see `.agents/AGENTS.md`) to avoid creating `__pycache__/` under `skills/`.
 - **Verification**: Run `python3 skills/effective-skills/scripts/check_skill.py skills/<skill-name> --target antigravity` and `agy plugin validate --strict` after edits.
+- **Versioning**: Bump `plugin.json` `version` in the same PR according to `.agents/rules/versioning.md` (SemVer 2.0.0: `MAJOR` for removing/renaming a skill or breaking script CLI contracts, `MINOR` for new skills or backward-compatible additions, `PATCH` for bug fixes or non-breaking doc/lint refinements).
 - **Catalog Sync**: If adding, removing, or renaming a skill, update the skill table and count in `README.md`.
 - **Scope Discipline**: Do not modify unrelated skills outside the current task.
