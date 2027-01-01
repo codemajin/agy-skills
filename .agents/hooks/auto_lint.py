@@ -410,6 +410,12 @@ def main() -> int:
         else:
             return emit({})
 
+    elif len(rel_parts) >= 2 and rel_parts[0] == "tests":
+        if suffix == ".py":
+            check_python_file(target, repo_root=repo_root, findings=findings, skipped=skipped, deadline=deadline)
+        else:
+            return emit({})
+
     elif (
         len(rel_parts) >= 3
         and rel_parts[0] == ".github"

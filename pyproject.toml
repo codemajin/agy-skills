@@ -44,18 +44,21 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"**/tests/**/*.py" = ["S101"]       # Allow assert in test files
+"tests/**/*.py" = ["S101"]          # Allow assert in top-level test files
+"**/tests/**/*.py" = ["S101"]       # Allow assert in nested test files
 "skills/monkey-test/**/*.py" = ["S311"] # Non-cryptographic RNG is intentional for fuzz/monkey testing
 
 [tool.pytest.ini_options]
-testpaths = [".agents/hooks/tests"]
-pythonpath = [".agents/hooks"]
+testpaths = [".agents/hooks/tests", "tests"]
+pythonpath = [".agents/hooks", "tests"]
 addopts = ["-ra", "--strict-markers"]
 filterwarnings = ["error"]
 
 [tool.pyright]
 pythonVersion = "3.14"
 typeCheckingMode = "standard"
-include = [".agents/hooks", ".agents/skills", "skills"]
+venvPath = "."
+venv = ".venv"
+include = [".agents/hooks", ".agents/skills", "skills", "tests"]
 exclude = ["skills/*/assets"]
-extraPaths = [".agents/hooks"]
+extraPaths = [".agents/hooks", "tests"]

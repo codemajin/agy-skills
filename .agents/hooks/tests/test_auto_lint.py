@@ -557,3 +557,96 @@ class TestHooksJsonConfig:
 
         assert res.returncode == 0
         assert json.loads(res.stdout) == {}
+
+
+class TestTestsDirectoryLinting:
+    @pytest.fixture
+    def fake_repo(self, tmp_path: Path, mocker: MockerFixture) -> Path:
+        repo = tmp_path / "repo"
+        fake_hook = repo / ".agents" / "hooks" / "auto_lint.py"
+        fake_hook.parent.mkdir(parents=True, exist_ok=True)
+        fake_hook.write_text("", encoding="utf-8")
+        mocker.patch.object(auto_lint, "__file__", str(fake_hook))
+        return repo
+
+    @pytest.mark.parametrize(
+        "rel_path",
+        [
+            "tests/conftest.py",
+            "tests/effective-python/test_check_py.py",
+        ],
+    )
+    def test_tests_python_file_triggers_check_python_file(
+        self,
+        rel_path: str,
+        fake_repo: Path,
+        mocker: MockerFixture,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        test_file = fake_repo / rel_path
+        test_file.parent.mkdir(parents=True, exist_ok=True)
+        test_file.write_text("assert True\n", encoding="utf-8")
+
+        check_py_spy = mocker.patch.object(auto_lint, "check_python_file", autospec=True)
+        payload = json.dumps({"toolCall": {"name": "write_file", "args": {"Path": str(test_file)}}})
+        mocker.patch.object(auto_lint.sys, "stdin", auto_lint.io.StringIO(payload))
+
+        rc = auto_lint.main()
+
+        assert rc == 0
+        assert json.loads(capsys.readouterr().out) == {}
+        check_py_spy.assert_called_once()
+        assert check_py_spy.call_args.args[0] == test_file.resolve()
+
+    @pytest.mark.parametrize(
+        "rel_path",
+        [
+            "tests/fixtures/sample.txt",
+            "tests_extra/foo.py",
+        ],
+    )
+    def test_non_target_files_are_skipped(
+        self,
+        rel_path: str,
+        fake_repo: Path,
+        mocker: MockerFixture,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        target = fake_repo / rel_path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("x = 1\n", encoding="utf-8")
+
+        check_py_spy = mocker.patch.object(auto_lint, "check_python_file", autospec=True)
+        payload = json.dumps({"toolCall": {"name": "write_file", "args": {"Path": str(target)}}})
+        mocker.patch.object(auto_lint.sys, "stdin", auto_lint.io.StringIO(payload))
+
+        rc = auto_lint.main()
+
+        assert rc == 0
+        assert json.loads(capsys.readouterr().out) == {}
+        check_py_spy.assert_not_called()
+
+    def test_tests_python_finding_emits_overwrite_result_json(
+        self,
+        fake_repo: Path,
+        mocker: MockerFixture,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        test_file = fake_repo / "tests" / "sample.py"
+        test_file.parent.mkdir(parents=True, exist_ok=True)
+        test_file.write_text("def broken(:\n", encoding="utf-8")
+
+        def fake_check(target: Path, *, repo_root: Path, findings: list[tuple[str, str]], **kwargs: object) -> None:
+            findings.append(("py_compile", "SyntaxError: invalid syntax"))
+
+        mocker.patch.object(auto_lint, "check_python_file", side_effect=fake_check)
+        payload = json.dumps({"toolCall": {"name": "edit_file", "args": {"Path": str(test_file)}}})
+        mocker.patch.object(auto_lint.sys, "stdin", auto_lint.io.StringIO(payload))
+
+        rc = auto_lint.main()
+
+        assert rc == 0
+        out = json.loads(capsys.readouterr().out)
+        assert "overwriteResult" in out
+        assert "tests/sample.py" in out["overwriteResult"]
+        assert "[py_compile]" in out["overwriteResult"]

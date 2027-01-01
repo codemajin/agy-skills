@@ -60,7 +60,7 @@ This creates `.venv/` from `pyproject.toml` and installs:
 
 - `ruff` — fast Python linter
 - `pyright` — static type checker for Python scripts
-- `pytest` (`pytest-mock`, `pytest-cov`) — unit test runner for repo-internal Python tooling
+- `pytest` (`pytest-mock`, `pytest-cov`) — unit and CLI test runner for `.agents/hooks/tests/` and `tests/`
 
 ## Supply-Chain Cooldown Policy
 
@@ -91,10 +91,10 @@ python3 skills/effective-skills/scripts/check_skill.py skills/<skill-name> --tar
 npm run lint:md
 npm run lint:text
 
-# Python lint, type check, and unit tests
-uv run ruff check .agents/hooks skills
+# Python lint, type check, and unit/CLI tests (both .agents/hooks/tests/ and tests/)
+uv run ruff check .agents/hooks skills tests
 uv run pyright
-uv run pytest -v --cov=auto_lint --cov-report=term-missing
+uv run pytest -v
 
 # GitHub Actions workflow check
 actionlint .github/workflows/*.yml
