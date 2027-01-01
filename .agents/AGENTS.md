@@ -6,6 +6,7 @@ Repository harness for `agy-skills` — an Antigravity CLI plugin bundling publi
 
 - `plugin.json` — Plugin manifest (`name`, `version`, metadata).
 - `skills/<skill-name>/` — **Distributed plugin skills** shipped to end users via `agy plugin install`.
+- `tests/` — **Repository-internal `pytest` suite** testing bundled Python scripts under `skills/*/scripts/`.
 - `.agents/` — **Repository-internal customizations** (`AGENTS.md`, `rules/`, `skills/`, `agents/`, `hooks.json`, `hooks/`) used only while developing this repository.
 - `DEVELOPMENT.md` — OS-independent local toolchain and linter setup guide (`mise`, `uv`, `npm`, `go`, `shellcheck`).
 - `mise.toml` / `package.json` / `pyproject.toml` — Local dev toolchains (Node.js & Go via `mise`; `markdownlint-cli2` & `textlint` via `npm`; `ruff` & `pyright` via `uv`).
@@ -41,6 +42,7 @@ Local directories `issues/` and `research/` are gitignored; do not commit them o
 - **Repo config files**:
   - `plugin.json`: JSON / required-field check + optional `agy plugin validate --strict`.
   - `.agents/hooks.json`: JSON syntax check; `.agents/hooks/*.py`: `py_compile` + optional `ruff` and `pyright`; `.agents/hooks/*.sh`: optional `shellcheck`.
+  - `tests/**/*.py`: `py_compile` + optional `ruff` and `pyright`.
   - `.github/workflows/*.yml`: optional `actionlint`.
 - **Other files**: Skipped immediately (`{}`).
 - **Graceful degradation**: Repo-local binaries (`node_modules/.bin/`, `.venv/bin/`) are resolved automatically. If an optional external linter is not installed locally, the hook logs a setup hint to `stderr` and continues without blocking.
@@ -65,9 +67,10 @@ Run local Antigravity plugin validation and the checks matching `.github/workflo
    ```
    CI blocks on `SK007` (description length exceeded), `SK009` (unsupported frontmatter key), `SK021` (broken reference), and `SK033` (unsupported `$ARGUMENTS` / `$N` / `${CLAUDE_SKILL_DIR}`).
 
-3. **Python script syntax** (when adding or editing `skills/**/*.py`):
+3. **Python script syntax & tests** (when adding or editing `skills/**/*.py`, `.agents/hooks/**/*.py`, or `tests/**/*.py`):
    ```bash
    python3 -c 'import py_compile; py_compile.compile("skills/<skill-name>/scripts/<script>.py", cfile="/tmp/check.pyc", doraise=True)'
+   uv run pytest -v
    ```
    (Passing `cfile="/tmp/check.pyc"` avoids leaving untracked `__pycache__/` directories under `skills/`.)
 

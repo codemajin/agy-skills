@@ -557,3 +557,56 @@ class TestHooksJsonConfig:
 
         assert res.returncode == 0
         assert json.loads(res.stdout) == {}
+
+
+class TestTestsDirectoryLinting:
+    def test_tests_python_file_triggers_check_python_file(
+        self,
+        tmp_path: Path,
+        mocker: MockerFixture,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        fake_repo = tmp_path / "repo"
+        fake_hook = fake_repo / ".agents" / "hooks" / "auto_lint.py"
+        fake_hook.parent.mkdir(parents=True, exist_ok=True)
+        fake_hook.write_text("", encoding="utf-8")
+        test_file = fake_repo / "tests" / "effective-python" / "test_check_py.py"
+        test_file.parent.mkdir(parents=True, exist_ok=True)
+        test_file.write_text("assert True\n", encoding="utf-8")
+
+        mocker.patch.object(auto_lint, "__file__", str(fake_hook))
+        check_py_spy = mocker.patch.object(auto_lint, "check_python_file", autospec=True)
+        payload = json.dumps({"toolCall": {"name": "write_file", "args": {"Path": str(test_file)}}})
+        mocker.patch.object(auto_lint.sys, "stdin", auto_lint.io.StringIO(payload))
+
+        rc = auto_lint.main()
+
+        assert rc == 0
+        assert json.loads(capsys.readouterr().out) == {}
+        check_py_spy.assert_called_once()
+        assert check_py_spy.call_args.args[0] == test_file.resolve()
+
+    def test_tests_non_python_file_is_skipped(
+        self,
+        tmp_path: Path,
+        mocker: MockerFixture,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        fake_repo = tmp_path / "repo"
+        fake_hook = fake_repo / ".agents" / "hooks" / "auto_lint.py"
+        fake_hook.parent.mkdir(parents=True, exist_ok=True)
+        fake_hook.write_text("", encoding="utf-8")
+        fixture_file = fake_repo / "tests" / "fixtures" / "sample.txt"
+        fixture_file.parent.mkdir(parents=True, exist_ok=True)
+        fixture_file.write_text("hello\n", encoding="utf-8")
+
+        mocker.patch.object(auto_lint, "__file__", str(fake_hook))
+        check_py_spy = mocker.patch.object(auto_lint, "check_python_file", autospec=True)
+        payload = json.dumps({"toolCall": {"name": "write_file", "args": {"Path": str(fixture_file)}}})
+        mocker.patch.object(auto_lint.sys, "stdin", auto_lint.io.StringIO(payload))
+
+        rc = auto_lint.main()
+
+        assert rc == 0
+        assert json.loads(capsys.readouterr().out) == {}
+        check_py_spy.assert_not_called()
