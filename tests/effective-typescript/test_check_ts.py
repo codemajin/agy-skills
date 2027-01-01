@@ -1,12 +1,10 @@
 """Unit and CLI tests for skills/effective-typescript/scripts/check_ts.py."""
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 from typing import Any
 
-from conftest import load_skill_module, run_skill_cli, write_files
+from _helpers import load_skill_module, run_skill_cli, write_files
 
 mod: Any = load_skill_module("effective-typescript", "check_ts.py")
 
@@ -35,6 +33,23 @@ class TestHelpers:
         assert opts["noUncheckedIndexedAccess"] is True
         assert origin["strict"].endswith("tsconfig.base.json")
         assert notes == []
+
+    def test_missing_and_circular_extends_record_notes(self, tmp_path: Path) -> None:
+        write_files(
+            tmp_path,
+            {
+                "tsconfig.missing.json": json.dumps({"extends": "./does-not-exist.json", "compilerOptions": {}}),
+                "tsconfig.a.json": json.dumps({"extends": "./tsconfig.b.json", "compilerOptions": {}}),
+                "tsconfig.b.json": json.dumps({"extends": "./tsconfig.a.json", "compilerOptions": {}}),
+            },
+        )
+        missing_notes: list[str] = []
+        mod.load_tsconfig(tmp_path / "tsconfig.missing.json", missing_notes)
+        assert any("Could not resolve extends" in n for n in missing_notes)
+
+        cycle_notes: list[str] = []
+        mod.load_tsconfig(tmp_path / "tsconfig.a.json", cycle_notes)
+        assert any("Circular extends" in n for n in cycle_notes)
 
     def test_blank_code_preserves_lines_and_blanks_strings_and_comments(self) -> None:
         src = 'const s = "as any"; // as any\n/* enum X {} */\nconst x = 1 as any;\n'

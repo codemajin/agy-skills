@@ -1,12 +1,10 @@
 """Unit and CLI tests for skills/effective-rdb/scripts/check_ddl.py."""
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 from typing import Any
 
-from conftest import load_skill_module, run_skill_cli
+from _helpers import load_skill_module, run_skill_cli
 
 mod: Any = load_skill_module("effective-rdb", "check_ddl.py")
 
@@ -176,7 +174,9 @@ class TestCLI:
         assert "MIG010" in res_list.stdout
 
         ddl = tmp_path / "m.sql"
-        ddl.write_text("DROP TABLE legacy;\nCREATE TABLE t (id bigint PRIMARY KEY, name varchar(255));\n", encoding="utf-8")
+        ddl.write_text(
+            "DROP TABLE legacy;\nCREATE TABLE t (id bigint PRIMARY KEY, name varchar(255));\n", encoding="utf-8"
+        )
 
         res_all = run_skill_cli("effective-rdb", "check_ddl.py", ["--format", "json", str(ddl)])
         assert res_all.returncode == 1

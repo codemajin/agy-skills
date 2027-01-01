@@ -1,14 +1,12 @@
 """Unit and CLI tests for skills/effective-html/scripts/check_html.py."""
 
-from __future__ import annotations
-
 import base64
 import hashlib
 import json
 from pathlib import Path
 from typing import Any
 
-from conftest import load_skill_module, run_skill_cli
+from _helpers import load_skill_module, run_skill_cli
 
 mod: Any = load_skill_module("effective-html", "check_html.py")
 
@@ -80,7 +78,9 @@ class TestCoreRules:
         rules = _rule_ids(tmp_path, html)
         assert {"DOC001", "DOC002", "DOC004", "DOC005", "DOC006", "DOC007", "DOC008", "DOC009"} <= rules
 
-        no_viewport = "<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'><title>T</title></head><body></body></html>"
+        no_viewport = (
+            "<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'><title>T</title></head><body></body></html>"
+        )
         assert "DOC003" in _rule_ids(tmp_path, no_viewport)
 
     def test_accessibility_rules_a11y001_through_a11y009(self, tmp_path: Path) -> None:
@@ -175,7 +175,17 @@ class TestCoreRules:
 </html>
 """
         rules = _rule_ids(tmp_path, html)
-        assert {"PERF001", "PERF002", "PERF003", "PERF004", "PERF005", "PERF006", "FORM001", "FORM002", "FORM003"} <= rules
+        assert {
+            "PERF001",
+            "PERF002",
+            "PERF003",
+            "PERF004",
+            "PERF005",
+            "PERF006",
+            "FORM001",
+            "FORM002",
+            "FORM003",
+        } <= rules
 
 
 class TestCLI:

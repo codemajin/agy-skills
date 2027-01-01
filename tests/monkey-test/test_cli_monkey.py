@@ -1,14 +1,13 @@
 """Unit and CLI tests for skills/monkey-test/scripts/cli_monkey.py."""
 
-from __future__ import annotations
-
 import json
 import random
 import sys
 from pathlib import Path
 from typing import Any
 
-from conftest import load_skill_module, run_skill_cli
+import pytest
+from _helpers import load_skill_module, run_skill_cli
 
 mod: Any = load_skill_module("monkey-test", "cli_monkey.py")
 
@@ -31,6 +30,33 @@ class TestHelpers:
         minimal, used = mod.ddmin(items, lambda sub: "BOOM" in sub, budget=50)
         assert minimal == ["BOOM"]
         assert used > 0
+
+    def test_ddmin_loop_boundaries_empty_single_and_budget_limit(self) -> None:
+        # 0 items
+        assert mod.ddmin([], lambda sub: True, budget=10) == ([], 0)
+        # 1 item that still fails on empty subset -> shrinks to []
+        assert mod.ddmin(["x"], lambda sub: True, budget=10) == ([], 1)
+        # 1 item that does not fail on empty subset -> stays ["x"]
+        assert mod.ddmin(["x"], lambda sub: sub == ["x"], budget=10) == (["x"], 1)
+        # Budget exhaustion stops early without exceeding budget
+        _, used = mod.ddmin(list(range(10)), lambda sub: False, budget=2)
+        assert used <= 2
+
+    def test_run_case_hang_ok_exit_codes_and_ignore_patterns(self, tmp_path: Path) -> None:
+        # Timeout -> kind == "hang"
+        hang_cfg = {"command": [sys.executable, "-c", "import time; time.sleep(5)"], "timeout": 0.1}
+        res_hang = mod.run_case(hang_cfg, {"args": [], "stdin": None}, tmp_path, [], [])
+        assert res_hang["kind"] == "hang"
+
+        # Non-zero exit code allowed via ok_exit_codes -> kind is None
+        ok_cfg = {"command": [sys.executable, "-c", "import sys; sys.exit(2)"], "ok_exit_codes": [0, 2]}
+        res_ok = mod.run_case(ok_cfg, {"args": [], "stdin": None}, tmp_path, [], [])
+        assert res_ok["kind"] is None
+
+        # Error pattern suppressed by ignore_patterns -> kind is None
+        ign_cfg = {"command": [sys.executable, "-c", "import sys; sys.stderr.write('Fatal error: benign\\n')"]}
+        res_ign = mod.run_case(ign_cfg, {"args": [], "stdin": None}, tmp_path, ["Fatal error"], ["benign"])
+        assert res_ign["kind"] is None
 
     def test_encode_and_decode_case_roundtrip_text_and_binary(self) -> None:
         cfg = {"command": ["echo"]}
@@ -89,10 +115,7 @@ class TestCLI:
     def test_failing_target_detects_shrinks_and_replays(self, tmp_path: Path) -> None:
         target = tmp_path / "buggy_cli.py"
         target.write_text(
-            "import sys\n"
-            "if '--boom' in sys.argv:\n"
-            "    raise ValueError('triggered boom')\n"
-            "sys.exit(0)\n",
+            "import sys\nif '--boom' in sys.argv:\n    raise ValueError('triggered boom')\nsys.exit(0)\n",
             encoding="utf-8",
         )
         cfg_path = tmp_path / "monkey.json"
@@ -146,3 +169,46 @@ class TestCLI:
         res = run_skill_cli("monkey-test", "cli_monkey.py", ["--config", str(bad_cfg)])
         assert res.returncode == 2
         assert "config error" in res.stderr
+
+    @pytest.mark.parametrize(
+        ("script_body", "expected_rc", "expected_summary"),
+        [
+            ("import sys\nif '--boom' in sys.argv:\n    sys.exit(3)\n", 1, "reproduced 1/1"),
+            ("import sys\nsys.exit(0)\n", 0, "reproduced 0/1"),
+        ],
+    )
+    def test_replay_with_fixed_failures_json(
+        self,
+        tmp_path: Path,
+        script_body: str,
+        expected_rc: int,
+        expected_summary: str,
+    ) -> None:
+        target = tmp_path / "target.py"
+        target.write_text(script_body, encoding="utf-8")
+        cfg_path = tmp_path / "monkey.json"
+        cfg_path.write_text(json.dumps({"command": [sys.executable, str(target)]}), encoding="utf-8")
+        failures_path = tmp_path / "failures.json"
+        failures_path.write_text(
+            json.dumps(
+                {
+                    "seed": 1,
+                    "failures": [
+                        {
+                            "signature": "exit:3|",
+                            "minimal": {"args": [["--boom"]]},
+                            "original": {"args": [["--boom"]]},
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        res = run_skill_cli(
+            "monkey-test",
+            "cli_monkey.py",
+            ["--config", str(cfg_path), "--replay", str(failures_path)],
+        )
+        assert res.returncode == expected_rc
+        assert expected_summary in res.stdout

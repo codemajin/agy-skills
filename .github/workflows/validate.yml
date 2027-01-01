@@ -24,9 +24,12 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
-      - name: Run pytest
+      - name: Run Python lint, type check, and pytest
         run: |
           uv sync --locked
+          uv run ruff check .agents/hooks skills tests
+          uv run ruff format --check .agents/hooks skills tests
+          uv run pyright
           uv run pytest -v
 
       - name: Validate plugin.json

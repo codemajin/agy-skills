@@ -1,13 +1,12 @@
 """Unit and CLI tests for skills/effective-fastapi/scripts/check_fastapi.py."""
 
-from __future__ import annotations
-
 import ast
 import json
 from pathlib import Path
 from typing import Any
 
-from conftest import load_skill_module, run_skill_cli
+import pytest
+from _helpers import load_skill_module, run_skill_cli
 
 mod: Any = load_skill_module("effective-fastapi", "check_fastapi.py")
 
@@ -224,19 +223,27 @@ class TestCLI:
         assert res_ignored.returncode == 0
         assert "high=0 medium=0 low=0" in res_ignored.stdout
 
-    def test_error_exit_codes_for_missing_path_unknown_ignore_and_syntax_error(self, tmp_path: Path) -> None:
-        # No paths
-        assert run_skill_cli("effective-fastapi", "check_fastapi.py", []).returncode == 2
-        # Unknown rule in --ignore
-        res_unk = run_skill_cli("effective-fastapi", "check_fastapi.py", [str(tmp_path), "--ignore", "FA999"])
-        assert res_unk.returncode == 2
-        assert "unknown rule ID" in res_unk.stderr
-        # Missing path
-        res_missing = run_skill_cli("effective-fastapi", "check_fastapi.py", [str(tmp_path / "nope.py")])
-        assert res_missing.returncode == 2
-        # Syntax error
+    @pytest.mark.parametrize(
+        ("args", "expected_err"),
+        [
+            ([], "specify at least one path"),
+            (["--ignore", "FA999", "."], "unknown rule ID"),
+            (["nonexistent_file_xyz.py"], "path not found"),
+        ],
+    )
+    def test_error_exit_codes_for_invalid_cli_inputs(
+        self,
+        tmp_path: Path,
+        args: list[str],
+        expected_err: str,
+    ) -> None:
+        res = run_skill_cli("effective-fastapi", "check_fastapi.py", args, cwd=tmp_path)
+        assert res.returncode == 2
+        assert expected_err in res.stderr
+
+    def test_syntax_error_exits_two(self, tmp_path: Path) -> None:
         broken = tmp_path / "broken.py"
         broken.write_text("def broken(:\n", encoding="utf-8")
-        res_syn = run_skill_cli("effective-fastapi", "check_fastapi.py", [str(broken)])
-        assert res_syn.returncode == 2
-        assert "SyntaxError" in res_syn.stderr
+        res = run_skill_cli("effective-fastapi", "check_fastapi.py", [str(broken)])
+        assert res.returncode == 2
+        assert "SyntaxError" in res.stderr

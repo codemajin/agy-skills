@@ -1,12 +1,11 @@
 """Unit and CLI tests for skills/effective-vuejs/scripts/check_vue.py."""
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 from typing import Any
 
-from conftest import load_skill_module, run_skill_cli, write_files
+import pytest
+from _helpers import load_skill_module, run_skill_cli, write_files
 
 mod: Any = load_skill_module("effective-vuejs", "check_vue.py")
 
@@ -88,6 +87,51 @@ class TestCoreRules:
         vuln_dir = tmp_path / "nuxt4-vuln"
         write_files(vuln_dir, {"package.json": json.dumps({"dependencies": {"nuxt": "4.4.0"}})})
         assert "VUE006" in _rules(vuln_dir)
+
+    @pytest.mark.parametrize(
+        ("nuxt_ver", "expected_sev"),
+        [
+            ("4.5.0", "high"),
+            ("4.5.1", "medium"),
+            ("4.6.3", "medium"),
+            ("4.6.4", None),
+        ],
+    )
+    def test_vue006_nuxt4_version_boundaries(
+        self,
+        tmp_path: Path,
+        nuxt_ver: str,
+        expected_sev: str | None,
+    ) -> None:
+        proj = write_files(
+            tmp_path / f"nuxt-{nuxt_ver}",
+            {"package.json": json.dumps({"dependencies": {"nuxt": nuxt_ver}})},
+        )
+        vue006 = [f for f in _scan(proj) if f.rule == "VUE006"]
+        if expected_sev is None:
+            assert vue006 == []
+        else:
+            assert len(vue006) == 1
+            assert vue006[0].severity == expected_sev
+
+    @pytest.mark.parametrize(
+        ("pinia_ver", "expect_vue005"),
+        [
+            ("4.0.9", True),
+            ("4.1.0", False),
+        ],
+    )
+    def test_vue005_pinia_version_boundary(
+        self,
+        tmp_path: Path,
+        pinia_ver: str,
+        expect_vue005: bool,
+    ) -> None:
+        proj = write_files(
+            tmp_path / f"pinia-{pinia_ver}",
+            {"package.json": json.dumps({"dependencies": {"pinia": pinia_ver, "@pinia/nuxt": "1.0.0"}})},
+        )
+        assert ("VUE005" in _rules(proj)) is expect_vue005
 
     def test_sfc_template_and_script_rules(self, tmp_path: Path) -> None:
         write_files(

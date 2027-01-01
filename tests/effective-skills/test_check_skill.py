@@ -1,12 +1,11 @@
 """Unit and CLI tests for skills/effective-skills/scripts/check_skill.py."""
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 from typing import Any
 
-from conftest import load_skill_module, run_skill_cli, write_files
+import pytest
+from _helpers import load_skill_module, run_skill_cli, write_files
 
 mod: Any = load_skill_module("effective-skills", "check_skill.py")
 
@@ -61,6 +60,58 @@ class TestCoreRules:
             },
         )
         assert _check_skill(skill, target="antigravity") == []
+
+    @pytest.mark.parametrize(
+        ("desc_len", "expect_sk007"),
+        [
+            (1024, False),
+            (1025, True),
+        ],
+    )
+    def test_sk007_description_length_boundary(self, tmp_path: Path, desc_len: int, expect_sk007: bool) -> None:
+        prefix = "Use this skill when validating fixtures "
+        desc = prefix + ("a" * (desc_len - len(prefix)))
+        assert len(desc) == desc_len
+        skill = write_files(
+            tmp_path / f"len-{desc_len}",
+            {"SKILL.md": f"---\nname: len-{desc_len}\ndescription: {desc}\n---\n\n# Body\n"},
+        )
+        ids = _ids(skill, target="antigravity")
+        assert ("SK007" in ids) is expect_sk007
+        if not expect_sk007:
+            assert ids == set()
+
+    @pytest.mark.parametrize(
+        ("extra_fm", "body", "expected_ids"),
+        [
+            ("allowed-tools: Bash(git status)\n", "# Clean\n", {"SK009"}),
+            ("", "See [missing](references/missing.md).\n", {"SK021"}),
+            ("", "Pass $ARGUMENTS to the script.\n", {"SK033"}),
+            ("", "Pass `$ARGUMENTS` inside inline code.\n", set()),
+            ("", "Hidden\u200bzero-width char.\n", {"SK061"}),
+        ],
+    )
+    def test_isolated_ci_blocking_and_unicode_rules(
+        self,
+        tmp_path: Path,
+        extra_fm: str,
+        body: str,
+        expected_ids: set[str],
+    ) -> None:
+        skill = write_files(
+            tmp_path / "iso-skill",
+            {
+                "SKILL.md": (
+                    "---\n"
+                    "name: iso-skill\n"
+                    "description: Audits isolated fixtures when the user asks for checks.\n"
+                    f"{extra_fm}"
+                    "---\n\n"
+                    f"{body}"
+                )
+            },
+        )
+        assert _ids(skill, target="antigravity") == expected_ids
 
     def test_ci_blocking_rules_sk007_sk009_sk021_sk033(self, tmp_path: Path) -> None:
         long_desc = "Use this skill when " + ("x" * 1020)

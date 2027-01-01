@@ -1,12 +1,11 @@
 """Unit and CLI tests for skills/effective-sql/scripts/check_sql.py."""
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 from typing import Any
 
-from conftest import load_skill_module, run_skill_cli
+import pytest
+from _helpers import load_skill_module, run_skill_cli, write_files
 
 mod: Any = load_skill_module("effective-sql", "check_sql.py")
 
@@ -118,6 +117,40 @@ $$;
     def test_inline_ignore_comment_suppresses_finding(self, tmp_path: Path) -> None:
         sql = "-- check-sql: ignore=SQL006\nSELECT * FROM users;\n"
         assert "SQL006" not in _rules(tmp_path, "ignored.sql", sql)
+
+    @pytest.mark.parametrize(
+        ("sql", "expected_rules"),
+        [
+            ("SELECT id FROM users ORDER BY id LIMIT 10 OFFSET 999;\n", set()),
+            ("SELECT id FROM users ORDER BY id LIMIT 10 OFFSET 1000;\n", {"SQL010"}),
+            ("SELECT id FROM users ORDER BY id LIMIT 10 OFFSET $1;\n", {"SQL010"}),
+        ],
+    )
+    def test_sql010_offset_boundaries(self, tmp_path: Path, sql: str, expected_rules: set[str]) -> None:
+        assert _rules(tmp_path, "offset.sql", sql) == expected_rules
+
+    def test_mysql_and_sqlserver_dialect_specific_sql013(self, tmp_path: Path) -> None:
+        mysql_sql = "SET @q = CONCAT('SELECT id FROM users WHERE id = ', @uid);\nPREPARE stmt FROM @q;\n"
+        assert "SQL013" in _rules(tmp_path, "dyn_mysql.sql", mysql_sql, dialect="mysql")
+        assert "SQL013" not in _rules(tmp_path, "dyn_pg.sql", mysql_sql, dialect="postgres")
+
+        tsql = "EXEC('SELECT id FROM users WHERE id = ' + @uid);\n"
+        assert "SQL013" in _rules(tmp_path, "dyn_tsql.sql", tsql, dialect="sqlserver")
+
+    def test_directory_traversal_scans_sql_and_code_files(self, tmp_path: Path) -> None:
+        write_files(
+            tmp_path,
+            {
+                "queries/bad.sql": "DELETE FROM sessions;\n",
+                "app/repo.py": 'q = f"SELECT id FROM users WHERE id = {uid}"\n',
+                "node_modules/ignored.sql": "DELETE FROM ignored;\n",
+            },
+        )
+        res = run_skill_cli("effective-sql", "check_sql.py", [str(tmp_path), "--format", "json"])
+        assert res.returncode == 1
+        data = json.loads(res.stdout)
+        assert data["files"] == 2
+        assert {"SQL012", "SQL016"} <= {f["rule"] for f in data["findings"]}
 
 
 class TestCLI:

@@ -1,7 +1,5 @@
 """Unit and CLI tests for skills/effective-python/scripts/check_py.py."""
 
-from __future__ import annotations
-
 import argparse
 import ast
 import json
@@ -9,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import load_skill_module, run_skill_cli, write_files
+from _helpers import load_skill_module, run_skill_cli, write_files
 
 mod: Any = load_skill_module("effective-python", "check_py.py")
 
@@ -34,7 +32,7 @@ class TestHelpers:
         assert mod.parse_lower_bound("invalid") is None
 
         assert mod.parse_version("3.12") == (3, 12)
-        with pytest.raises(argparse.ArgumentTypeError):
+        with pytest.raises(argparse.ArgumentTypeError, match=r"X\.Y format"):
             mod.parse_version("3.12.1")
 
 
@@ -229,3 +227,15 @@ class TestCLI:
         res = run_skill_cli("effective-python", "check_py.py", [str(broken), "--no-pyproject", "--format", "json"])
         assert res.returncode == 2
         assert {f["id"] for f in json.loads(res.stdout)["findings"]} == {"PY000"}
+
+    def test_invalid_pyproject_toml_exits_two(self, tmp_path: Path) -> None:
+        write_files(
+            tmp_path,
+            {
+                "pyproject.toml": "[project\nbroken = true\n",
+                "app.py": "x = 1\n",
+            },
+        )
+        res = run_skill_cli("effective-python", "check_py.py", [str(tmp_path)])
+        assert res.returncode == 2
+        assert "cannot read pyproject.toml" in res.stderr

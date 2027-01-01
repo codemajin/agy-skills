@@ -1,12 +1,10 @@
 """Unit and CLI tests for skills/effective-react/scripts/check_react.py."""
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 from typing import Any
 
-from conftest import load_skill_module, run_skill_cli, write_files
+from _helpers import load_skill_module, run_skill_cli, write_files
 
 mod: Any = load_skill_module("effective-react", "check_react.py")
 
@@ -115,11 +113,7 @@ class TestCoreRules:
                     "}\n"
                 ),
                 "app/cached.ts": (
-                    "'use cache';\n"
-                    "export async function getData() {\n"
-                    "  const c = cookies();\n"
-                    "  return c;\n"
-                    "}\n"
+                    "'use cache';\nexport async function getData() {\n  const c = cookies();\n  return c;\n}\n"
                 ),
                 "app/error.tsx": "export default function Err() { return <p>err</p>; }\n",
                 "components/Bad.tsx": (
