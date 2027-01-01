@@ -142,7 +142,7 @@ Do not poll in a loop; end the turn if needed and wait for the subagent's comple
 Present a concise summary to the user containing:
 
 - **PR**: `#<number>` — `<url>` (`Created` or `Reused`, `Draft` or `Ready`)
-- **Review Mode & Classification**: `post` or `dry-run`; Skill PR (target dirs) or Non-Skill PR
+- **Review Mode & Classification**: `post` or `dry-run`; active change categories, touched skill directories (if any), and **Applied Perspectives**
 - **Verdict**: `Approve` | `Approve with Comments` | `Request Changes`
 - **Findings**: `Blocker: <n>`, `Major: <n>`, `Minor: <n>`, `Nit: <n>`
 - **Review Result**: Posted review URL (if `post`), duplicate-commit skip notice, or dry-run payload summary
