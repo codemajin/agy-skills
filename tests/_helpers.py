@@ -1,6 +1,7 @@
 """Shared helper functions for testing bundled Python scripts in skills/."""
 
 import importlib.util
+import itertools
 import os
 import subprocess
 import sys
@@ -10,6 +11,7 @@ from types import ModuleType
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SKILLS_DIR = REPO_ROOT / "skills"
+_FRESH_COUNTER = itertools.count(1)
 
 
 def skill_script_path(skill_name: str, script_name: str) -> Path:
@@ -33,7 +35,7 @@ def load_skill_module(skill_name: str, script_name: str, *, fresh: bool = False)
         if existing is not None:
             return existing
     else:
-        mod_name = f"{mod_name}_fresh_{id(object())}"
+        mod_name = f"{mod_name}_fresh_{next(_FRESH_COUNTER)}"
 
     spec = importlib.util.spec_from_file_location(mod_name, script_path)
     if spec is None or spec.loader is None:
