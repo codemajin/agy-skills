@@ -30,7 +30,7 @@ To avoid bloating the review context, **load only the perspectives triggered by 
 1. Never read `SKILL.md` or `references/` for skills whose category was not triggered.
 2. Start from the triggered skill's `SKILL.md` or `references/review-checklist.md`, then read deeper chapter references only when a concrete observation or static finding warrants it:
    - `skills/effective-skills`: start with `references/review-checklist.md` (see chapter trigger table in `SKILL.md`).
-   - `skills/effective-python`: start with `references/review-checklist.md` (or targeted chapter references such as `errors-and-robustness.md`, `security`, `testing.md`).
+   - `skills/effective-python`: start with `references/review-checklist.md` (or targeted chapter references such as `errors-and-robustness.md`, `security.md`, `testing-and-debugging.md`).
    - `skills/coding-principles`: read `SKILL.md` priority tiers (KISS/YAGNI -> DRY -> SRP -> OCP/LSP/ISP/DIP -> CQS).
    - `skills/naming-rule`: start with `references/review-checklist.md` (and `references/case-and-acronyms.md` when casing/acronym questions arise).
    - `skills/secure-coding`: start with `references/review-checklist.md`; read `references/supply-chain-and-ci.md` for CI/workflow/dependency diffs and `references/injection-and-input.md` for subprocess/path/parsing diffs.
