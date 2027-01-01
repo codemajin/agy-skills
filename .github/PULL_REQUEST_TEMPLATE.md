@@ -23,7 +23,7 @@ Closes #
 - [ ] `agy plugin validate --strict` passes (`rules 0` / `hooks 0` / `agents 0` unchanged unless intentionally adding plugin-distributed components)
 - [ ] Modified/added public skills pass `python3 skills/effective-skills/scripts/check_skill.py skills/<skill-name> --target antigravity` with no blocking findings (`SK007`, `SK009`, `SK021`, `SK033`) *(or N/A)*
 - [ ] Modified/added Python scripts under `skills/**/*.py` compile cleanly with `py_compile` without leaving `__pycache__/` *(or N/A)*
-- [ ] `plugin.json` is valid JSON (`name`, `version` non-empty) and `README.md` catalog table/count is updated *(if applicable)*
+- [ ] `plugin.json` is valid JSON (`name`, `version` non-empty), `version` is bumped per SemVer 2.0.0 (`.agents/rules/versioning.md`) if distributed plugin files (`skills/`, `plugin.json`) changed, and `README.md` catalog table/count is updated *(if applicable)*
 - [ ] Repository separation boundary is respected (`skills/` for distributed public skills; `.agents/` for repo-internal tooling; no unintended top-level `AGENTS.md`, `GEMINI.md`, `rules/`, `hooks.json`, `agents/`, or `mcp_config.json`)
 - [ ] Changes are scoped to a single issue/concern without modifying unrelated skills
 - [ ] No secrets, credentials, or local-only files (`issues/`, `research/`) are committed

@@ -76,6 +76,7 @@ Run local Antigravity plugin validation and the checks matching `.github/workflo
 
 4. **Manifest & README sync**:
    - Ensure `plugin.json` is valid JSON with non-empty `name` and `version`.
+   - Follow `.agents/rules/versioning.md` (SemVer 2.0.0) when bumping `plugin.json` `version` for changes to the distributed plugin (`skills/`, `plugin.json`); leave `version` unchanged for purely repository-internal changes.
    - When adding, removing, or renaming a public skill, update the catalog table and skill count in `README.md`.
 
 ## Git, Branching & PR Conventions
