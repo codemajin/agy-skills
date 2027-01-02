@@ -142,10 +142,10 @@ Do not poll in a loop; end the turn if needed and wait for the subagent's comple
 Present a concise summary to the user containing:
 
 - **PR**: `#<number>` — `<url>` (`Created` or `Reused`, `Draft` or `Ready`)
-- **Review Mode & Classification**: `post` or `dry-run`; active change categories, touched skill directories (if any), and **Applied Perspectives**
-- **Verdict**: `Approve` | `Approve with Comments` | `Request Changes`
-- **Findings**: `Blocker: <n>`, `Major: <n>`, `Minor: <n>`, `Nit: <n>`
+- **Review Mode, Trust & Classification**: `post` or `dry-run`; Author Trust (`Self` / `Team` / `External`); active change categories, touched skill directories (if any), **Applied Perspectives**, and subagent execution mode (`parallel` / `fallback-sequential` / `lightweight-skipped`)
+- **Verdict**: `Approve` | `Approve with minor fixes` | `Request changes` | `Unable to judge`
+- **Findings**: `Critical: <n>`, `High: <n>`, `Medium: <n>`, `Low: <n>` (`Blocking: <n>`)
 - **Review Result**: Posted review URL (if `post`), duplicate-commit skip notice, or dry-run payload summary
-- **Recommended Next Steps**: Concrete follow-up based on the verdict (for example: address Blocker/Major findings and re-push, mark Draft PR ready for review, or proceed to human review/merge).
+- **Recommended Next Steps**: Concrete follow-up based on the verdict (for example: address blocking findings and re-push, mark Draft PR ready for review, or proceed to human review/merge).
 
 **Done when**: All summary fields and actionable next steps are delivered to the user.
