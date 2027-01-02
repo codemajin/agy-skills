@@ -55,7 +55,7 @@ Exit criterion: Diff is captured in a file or variable, and SHAs, trust level, a
 ### Step 2: Build an Overview
 ```bash
 git diff --no-ext-diff --no-textconv <base>...<head> > "$WORK/pr.diff"  # $WORK is a temp directory
-python3 .agents/skills/effective-reviews/scripts/scan_diff.py "$WORK/pr.diff"
+python3 <skill-dir>/scripts/scan_diff.py "$WORK/pr.diff"                # <skill-dir> is this skill's directory
 ```
 - Summarize the change's purpose in one sentence. If you cannot, the change mixes concerns or lacks explanation (Item 5).
 - List verifiable claims from the description ("no behavior change", "adds retry", "tested"). If there is no description, extract claims from commit messages and the user prompt. Verify every claim in Steps 3 and 4.
