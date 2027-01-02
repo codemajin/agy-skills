@@ -274,10 +274,9 @@ class TestSignalDetectors:
         assert removed_sig["side"] == "old"
 
         # Moving a test to another file should not trigger test-removed
-        moved_diff = (
-            _make_git_diff("tests/test_a.py", removed=["def test_moved():", "    assert True"])
-            + _make_git_diff("tests/test_b.py", added=["def test_moved():", "    assert True"], status="added")
-        )
+        moved_diff = _make_git_diff(
+            "tests/test_a.py", removed=["def test_moved():", "    assert True"]
+        ) + _make_git_diff("tests/test_b.py", added=["def test_moved():", "    assert True"], status="added")
         assert "test-removed" not in _signal_ids(moved_diff)
 
     def test_ci_security_rules_positive_and_pinned_action_negative(self) -> None:
@@ -318,16 +317,21 @@ class TestSignalDetectors:
             + _make_git_diff("migrations/002_drop.sql", added=["DROP TABLE users;"], status="added")
         )
         ids = _signal_ids(diff)
-        assert {"install-script", "tls-or-check-disabled", "suppression", "coverage-threshold", "destructive-migration"} <= ids
+        assert {
+            "install-script",
+            "tls-or-check-disabled",
+            "suppression",
+            "coverage-threshold",
+            "destructive-migration",
+        } <= ids
 
     def test_lockfile_only_positive_and_negative(self) -> None:
         lock_only = _make_git_diff("uv.lock", added=["version = 1"], status="added")
         assert "lockfile-only" in _signal_ids(lock_only)
 
-        lock_with_manifest = (
-            _make_git_diff("pyproject.toml", added=['dependencies = ["httpx"]'], status="added")
-            + _make_git_diff("uv.lock", added=["version = 1"], status="added")
-        )
+        lock_with_manifest = _make_git_diff(
+            "pyproject.toml", added=['dependencies = ["httpx"]'], status="added"
+        ) + _make_git_diff("uv.lock", added=["version = 1"], status="added")
         assert "lockfile-only" not in _signal_ids(lock_with_manifest)
 
     def test_secret_detection_redacts_value_and_ignores_placeholders(self) -> None:
