@@ -58,7 +58,7 @@ uv sync
 
 This creates `.venv/` from `pyproject.toml` and installs:
 
-- `ruff` — fast Python linter
+- `ruff` — fast Python linter and formatter
 - `pyright` — static type checker for Python scripts
 - `pytest` (`pytest-mock`, `pytest-cov`) — unit and CLI test runner for `.agents/hooks/tests/` and `tests/`
 
@@ -73,10 +73,11 @@ To reduce exposure to freshly compromised package releases, both `npm` and `uv` 
 
 `.agents/hooks.json` registers `.agents/hooks/auto_lint.py` on `PostToolUse` (`write_file|edit_file`).
 
-- Repo-local binaries under `node_modules/.bin/` (`.cmd` on Windows), `.venv/bin/` (`.venv/Scripts/*.exe` on Windows), and `GOPATH/bin` (`%USERPROFILE%\go\bin\actionlint.exe` on Windows) are detected automatically without activating `.venv`.
+- **Check-only mode**: The hook never mutates edited files in place. Instead, it runs checks (`ruff check`, `ruff format --check --diff`, `pyright`, `markdownlint-cli2`, `textlint`, `check_skill.py`, `shellcheck`, `actionlint`, `agy plugin validate --strict`) and returns any diagnostics to the agent via `overwriteResult`.
+- **Coverage**: Python checks cover `skills/**/*.py`, `.agents/skills/**/*.py`, `.agents/hooks/**/*.py`, and `tests/**/*.py`. Markdown and prose checks cover `skills/**/*.md`, `.agents/skills/**/*.md`, root `*.md` docs (`README.md`, `DEVELOPMENT.md`, `SECURITY.md`), `.agents/**/*.md`, and `.github/**/*.md`.
+- **Tool resolution**: Repo-local binaries under `node_modules/.bin/` (`.cmd` on Windows), `.venv/bin/` (`.venv/Scripts/*.exe` on Windows), and `GOPATH/bin` (`%USERPROFILE%\go\bin\actionlint.exe` on Windows) are detected automatically without activating `.venv`. When `node` is managed by `mise` and not on the non-login shell `PATH`, the hook automatically checks `mise` shims (`$MISE_DATA_DIR/shims`, `$XDG_DATA_HOME/mise/shims`, `~/.local/share/mise/shims`, or `%LOCALAPPDATA%\mise\shims` on Windows) and prepends the directory to `PATH` for Node-based linters. For interactive shells, you can also add `mise` shims to `PATH` (or run `eval "$(mise activate ...)"`).
 - `.agents/hooks.json` launches `hooks/auto_lint.py` via `python3 || python || py -3`, supporting both POSIX (`sh -c`) and Windows (`cmd /c`). On Windows, if the Microsoft Store `python3.exe` App Execution Alias intercepts `python3`, disable it in Windows Settings or ensure `python` / `py` is available on `PATH`.
 - Any optional linter that is not yet installed degrades gracefully with a setup hint on `stderr` without blocking edits.
-- When a linter reports violations, the diagnostics are returned to the agent immediately via `overwriteResult`.
 
 ## Manual Verification Commands
 
@@ -87,12 +88,14 @@ agy plugin validate --strict
 # Check an individual skill (include low-severity suggestions)
 python3 skills/effective-skills/scripts/check_skill.py skills/<skill-name> --target antigravity
 
-# Markdown and English prose checks
+# Markdown and English prose checks (auto-fix Markdown formatting with lint:md:fix)
 npm run lint:md
+npm run lint:md:fix
 npm run lint:text
 
-# Python lint, type check, and unit/CLI tests (both .agents/hooks/tests/ and tests/)
+# Python lint, format check, type check, and unit/CLI tests (both .agents/hooks/tests/ and tests/)
 uv run ruff check .agents/hooks skills tests
+uv run ruff format --check .agents/hooks skills tests
 uv run pyright
 uv run pytest -v
 

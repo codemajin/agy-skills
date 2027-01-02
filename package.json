@@ -7,8 +7,9 @@
     "npm": ">=11.10.0"
   },
   "scripts": {
-    "lint:md": "markdownlint-cli2 \"skills/**/*.md\"",
-    "lint:text": "textlint \"skills/**/*.md\""
+    "lint:md": "markdownlint-cli2 \"*.md\" \"skills/**/*.md\" \".agents/**/*.md\" \".github/**/*.md\"",
+    "lint:md:fix": "markdownlint-cli2 --fix \"*.md\" \"skills/**/*.md\" \".agents/**/*.md\" \".github/**/*.md\"",
+    "lint:text": "textlint \"*.md\" \"skills/**/*.md\" \".agents/**/*.md\" \".github/**/*.md\""
   },
   "devDependencies": {
     "markdownlint-cli2": "^0.25.0",

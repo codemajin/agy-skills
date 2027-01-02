@@ -32,20 +32,22 @@ Local directories `issues/` and `research/` are gitignored; do not commit them o
 
 ## Auto-Lint Lifecycle Hook
 
-`.agents/hooks.json` registers a `PostToolUse` hook (`.agents/hooks/auto_lint.py`) on `write_file` and `edit_file` to provide immediate lint feedback after edits:
+`.agents/hooks.json` registers a `PostToolUse` hook (`.agents/hooks/auto_lint.py`) on `write_file` and `edit_file` to provide immediate lint feedback after edits. The hook operates strictly in **check-only** mode: it reports diagnostics via `overwriteResult` and never mutates edited files in place.
 
 - **Skills (`skills/<name>/**`, `.agents/skills/<name>/**`)**:
   - Always runs `check_skill.py --target antigravity --min-severity medium` (run without `--min-severity` manually to inspect `low` suggestions as well).
-  - Runs `py_compile` (with a temporary `.pyc` path) plus optional `ruff` and `pyright` on `*.py`.
+  - Runs `py_compile` (with a temporary `.pyc` path) plus optional `ruff check`, `ruff format --check --diff`, and `pyright` on `*.py`.
   - Runs optional `markdownlint-cli2` (`.markdownlint-cli2.jsonc`) and `textlint` (`.textlintrc.json`) on `*.md`, and optional `shellcheck` on `*.sh`.
   - Runs optional `agy plugin validate --strict` when a public `skills/<name>/SKILL.md` is edited.
-- **Repo config files**:
+- **Repository Markdown & docs (`*.md` at repo root, `.agents/**/*.md`, `.github/**/*.md`)**:
+  - Runs optional `markdownlint-cli2` and `textlint`.
+- **Repo config & test files**:
   - `plugin.json`: JSON / required-field check + optional `agy plugin validate --strict`.
-  - `.agents/hooks.json`: JSON syntax check; `.agents/hooks/*.py`: `py_compile` + optional `ruff` and `pyright`; `.agents/hooks/*.sh`: optional `shellcheck`.
-  - `tests/**/*.py`: `py_compile` + optional `ruff` and `pyright`.
+  - `.agents/hooks.json`: JSON syntax check; `.agents/hooks/**/*.py`: `py_compile` + optional `ruff check`, `ruff format --check --diff`, and `pyright`; `.agents/hooks/**/*.sh`: optional `shellcheck`; `.agents/hooks/**/*.md`: optional `markdownlint-cli2` and `textlint`.
+  - `tests/**/*.py`: `py_compile` + optional `ruff check`, `ruff format --check --diff`, and `pyright`.
   - `.github/workflows/*.yml`: optional `actionlint`.
 - **Other files**: Skipped immediately (`{}`).
-- **Graceful degradation**: Repo-local binaries (`node_modules/.bin/`, `.venv/bin/`) are resolved automatically. If an optional external linter is not installed locally, the hook logs a setup hint to `stderr` and continues without blocking.
+- **Graceful degradation**: Repo-local binaries (`node_modules/.bin/`, `.venv/bin/`) and `mise` shims for Node.js (`$MISE_DATA_DIR/shims`, `~/.local/share/mise/shims`, `%LOCALAPPDATA%\mise\shims`) are resolved automatically. If an optional external linter is not installed locally, the hook logs a setup hint to `stderr` and continues without blocking.
 
 ### Optional Local Linter Setup
 
@@ -67,9 +69,12 @@ Run local Antigravity plugin validation and the checks matching `.github/workflo
    ```
    CI blocks on `SK007` (description length exceeded), `SK009` (unsupported frontmatter key), `SK021` (broken reference), and `SK033` (unsupported `$ARGUMENTS` / `$N` / `${CLAUDE_SKILL_DIR}`).
 
-3. **Python script syntax & tests** (when adding or editing `skills/**/*.py`, `.agents/hooks/**/*.py`, or `tests/**/*.py`):
+3. **Python script syntax, lint, format, type check, & tests** (when adding or editing `skills/**/*.py`, `.agents/hooks/**/*.py`, or `tests/**/*.py`):
    ```bash
    python3 -c 'import py_compile; py_compile.compile("skills/<skill-name>/scripts/<script>.py", cfile="/tmp/check.pyc", doraise=True)'
+   uv run ruff check .agents/hooks skills tests
+   uv run ruff format --check .agents/hooks skills tests
+   uv run pyright
    uv run pytest -v
    ```
    (Passing `cfile="/tmp/check.pyc"` avoids leaving untracked `__pycache__/` directories under `skills/`.)
