@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """Antigravity PostToolUse hook for auto-linting Agent Skills and repo configs.
 
-Reads camelCase protojson hook input from stdin and writes strict protojson to stdout:
+Runs in check-only mode (never mutates edited files in place). Reads camelCase
+protojson hook input from stdin and writes strict protojson to stdout:
 - "{}" when the tool failed, the edited file is not a lint target, or all checks pass.
 - {"overwriteResult": "..."} when one or more linters report violations.
 
 Optional external linters (markdownlint-cli2, textlint, ruff, pyright, agy,
 shellcheck, actionlint) degrade gracefully with a setup hint on stderr when not
 installed. Repo-local binaries under node_modules/.bin and .venv/bin (or
-.venv/Scripts on Windows) are preferred automatically.
+.venv/Scripts on Windows), plus mise shims for Node.js, are resolved automatically.
 """
 
 import io
@@ -26,6 +27,7 @@ MAX_OUTPUT_CHARS = 6000
 SUBPROCESS_TIMEOUT_SECS = 15.0
 TOTAL_BUDGET_SECS = 35.0
 _CMD_METACHARS = frozenset("&|<>^%!")
+_NODE_TOOLS = frozenset({"markdownlint-cli2", "textlint"})
 
 INSTALL_HINTS: dict[str, str] = {
     "markdownlint-cli2": "mise install && npm install  (see DEVELOPMENT.md)",
@@ -60,6 +62,17 @@ def _is_executable(candidate: Path, *, is_windows: bool) -> bool:
     return os.access(candidate, os.X_OK)
 
 
+def _home_dir(*, is_windows: bool) -> Path | None:
+    """Return the user's home directory, preferring USERPROFILE on Windows."""
+    userprofile = (os.environ.get("USERPROFILE") or "").strip() if is_windows else ""
+    if userprofile:
+        return Path(userprofile)
+    try:
+        return Path.home()
+    except RuntimeError:
+        return None
+
+
 def _actionlint_candidates(*, is_windows: bool) -> list[Path]:
     """Return candidate paths for actionlint under GOPATH/bin and ~/go/bin."""
     bin_name = "actionlint.exe" if is_windows else "actionlint"
@@ -72,25 +85,54 @@ def _actionlint_candidates(*, is_windows: bool) -> list[Path]:
             if entry:
                 candidates.append(Path(entry) / "bin" / bin_name)
 
-    userprofile = (os.environ.get("USERPROFILE") or "").strip() if is_windows else ""
-    home_dir: Path | None
-    if userprofile:
-        home_dir = Path(userprofile)
-    else:
-        try:
-            home_dir = Path.home()
-        except RuntimeError:
-            home_dir = None
+    home_dir = _home_dir(is_windows=is_windows)
     if home_dir is not None:
         candidates.append(home_dir / "go" / "bin" / bin_name)
     return candidates
 
 
-def _local_candidates(binary: str, repo_root: Path, *, is_windows: bool) -> list[Path] | None:
-    """Return repo-local / tool-dir candidates, or None to abort resolution."""
-    if binary in {"markdownlint-cli2", "textlint"}:
-        if shutil.which("node") is None:
-            return None
+def _mise_shims_candidates(*, is_windows: bool) -> list[Path]:
+    """Return candidate mise shims directories for locating Node.js."""
+    candidates: list[Path] = []
+    mise_data_dir = (os.environ.get("MISE_DATA_DIR") or "").strip()
+    if mise_data_dir:
+        candidates.append(Path(mise_data_dir) / "shims")
+
+    home_dir = _home_dir(is_windows=is_windows)
+    if is_windows:
+        local_app_data = (os.environ.get("LOCALAPPDATA") or "").strip()
+        if local_app_data:
+            candidates.append(Path(local_app_data) / "mise" / "shims")
+        if home_dir is not None:
+            candidates.append(home_dir / "AppData" / "Local" / "mise" / "shims")
+    else:
+        xdg_data_home = (os.environ.get("XDG_DATA_HOME") or "").strip()
+        if xdg_data_home:
+            candidates.append(Path(xdg_data_home) / "mise" / "shims")
+        if home_dir is not None:
+            candidates.append(home_dir / ".local" / "share" / "mise" / "shims")
+    return candidates
+
+
+def _find_node_extra_path(*, is_windows: bool) -> tuple[bool, str | None]:
+    """Check if node is available on PATH or in mise shims.
+
+    Returns (is_available, extra_path_dir). When node is already on PATH,
+    returns (True, None). When found only under mise shims, returns
+    (True, str(shims_dir)) so callers can prepend it to subprocess PATH.
+    """
+    if shutil.which("node") is not None:
+        return True, None
+    node_bin = "node.exe" if is_windows else "node"
+    for shims_dir in _mise_shims_candidates(is_windows=is_windows):
+        if _is_executable(shims_dir / node_bin, is_windows=is_windows):
+            return True, str(shims_dir)
+    return False, None
+
+
+def _local_candidates(binary: str, repo_root: Path, *, is_windows: bool) -> list[Path]:
+    """Return repo-local / tool-dir candidates for a linter binary."""
+    if binary in _NODE_TOOLS:
         bin_name = f"{binary}.cmd" if is_windows else binary
         return [repo_root / "node_modules" / ".bin" / bin_name]
     if binary in {"ruff", "pyright"}:
@@ -102,6 +144,28 @@ def _local_candidates(binary: str, repo_root: Path, *, is_windows: bool) -> list
     return []
 
 
+def _resolve_binary_with_path(
+    binary: str,
+    repo_root: Path,
+    *,
+    is_windows: bool | None = None,
+) -> tuple[str | None, str | None]:
+    """Resolve a linter binary and optional extra PATH dir (e.g. mise shims)."""
+    if is_windows is None:
+        is_windows = os.name == "nt"
+    extra_path: str | None = None
+    if binary in _NODE_TOOLS:
+        node_available, extra_path = _find_node_extra_path(is_windows=is_windows)
+        if not node_available:
+            return None, None
+
+    for candidate in _local_candidates(binary, repo_root, is_windows=is_windows):
+        if _is_executable(candidate, is_windows=is_windows):
+            return str(candidate), extra_path
+
+    return shutil.which(binary), extra_path
+
+
 def resolve_binary(
     binary: str,
     repo_root: Path,
@@ -109,17 +173,18 @@ def resolve_binary(
     is_windows: bool | None = None,
 ) -> str | None:
     """Resolve a linter binary from repo-local tool dirs, GOPATH/bin, or PATH."""
-    if is_windows is None:
-        is_windows = os.name == "nt"
-    local_candidates = _local_candidates(binary, repo_root, is_windows=is_windows)
-    if local_candidates is None:
+    resolved, _ = _resolve_binary_with_path(binary, repo_root, is_windows=is_windows)
+    return resolved
+
+
+def _build_env(extra_path: str | None) -> dict[str, str] | None:
+    """Return a subprocess environment with extra_path prepended to PATH, or None."""
+    if not extra_path:
         return None
-
-    for candidate in local_candidates:
-        if _is_executable(candidate, is_windows=is_windows):
-            return str(candidate)
-
-    return shutil.which(binary)
+    env = os.environ.copy()
+    current_path = env.get("PATH", "")
+    env["PATH"] = f"{extra_path}{os.pathsep}{current_path}" if current_path else extra_path
+    return env
 
 
 def run_cmd(
@@ -129,6 +194,7 @@ def run_cmd(
     label: str,
     findings: list[tuple[str, str]],
     deadline: float,
+    extra_path: str | None = None,
 ) -> None:
     """Run a command within the remaining time budget and record lint findings."""
     if cmd and cmd[0].lower().endswith((".cmd", ".bat")) and any(ch in arg for arg in cmd[1:] for ch in _CMD_METACHARS):
@@ -145,6 +211,7 @@ def run_cmd(
         res = subprocess.run(
             cmd,
             cwd=str(cwd),
+            env=_build_env(extra_path),
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -180,14 +247,17 @@ def run_optional_cmd(
     deadline: float,
 ) -> None:
     """Run an optional external linter if installed; otherwise log a setup hint."""
-    resolved = resolve_binary(binary, cwd)
+    resolved, extra_path = _resolve_binary_with_path(binary, cwd)
     if resolved is None:
         if binary not in skipped:
             skipped.append(binary)
             hint = INSTALL_HINTS.get(binary, f"Install '{binary}' (see DEVELOPMENT.md)")
             sys.stderr.write(f"[auto-lint] Optional linter '{binary}' not found; skipping {label}. Setup: {hint}.\n")
         return
-    run_cmd([resolved, *args], cwd=cwd, label=label, findings=findings, deadline=deadline)
+    if extra_path:
+        run_cmd([resolved, *args], cwd=cwd, label=label, findings=findings, deadline=deadline, extra_path=extra_path)
+    else:
+        run_cmd([resolved, *args], cwd=cwd, label=label, findings=findings, deadline=deadline)
 
 
 def check_py_compile(target: Path, findings: list[tuple[str, str]]) -> None:
@@ -208,13 +278,22 @@ def check_python_file(
     skipped: list[str],
     deadline: float,
 ) -> None:
-    """Run built-in py_compile plus optional ruff and pyright checks."""
+    """Run built-in py_compile plus optional ruff check, ruff format, and pyright."""
     check_py_compile(target, findings)
     run_optional_cmd(
         "ruff",
         ["check", str(target)],
         cwd=repo_root,
         label="ruff",
+        findings=findings,
+        skipped=skipped,
+        deadline=deadline,
+    )
+    run_optional_cmd(
+        "ruff",
+        ["format", "--check", "--diff", str(target)],
+        cwd=repo_root,
+        label="ruff format",
         findings=findings,
         skipped=skipped,
         deadline=deadline,
@@ -228,6 +307,44 @@ def check_python_file(
         skipped=skipped,
         deadline=deadline,
     )
+
+
+def check_markdown_file(
+    target: Path,
+    *,
+    repo_root: Path,
+    findings: list[tuple[str, str]],
+    skipped: list[str],
+    deadline: float,
+) -> None:
+    """Run optional markdownlint-cli2 and textlint checks on a Markdown file."""
+    run_optional_cmd(
+        "markdownlint-cli2",
+        [str(target)],
+        cwd=repo_root,
+        label="markdownlint-cli2",
+        findings=findings,
+        skipped=skipped,
+        deadline=deadline,
+    )
+    run_optional_cmd(
+        "textlint",
+        [str(target)],
+        cwd=repo_root,
+        label="textlint",
+        findings=findings,
+        skipped=skipped,
+        deadline=deadline,
+    )
+
+
+def _is_repo_markdown_target(rel_parts: tuple[str, ...], suffix: str) -> bool:
+    """Return True if a non-skill file is a tracked repository Markdown lint target."""
+    if suffix != ".md":
+        return False
+    if len(rel_parts) == 1:
+        return True
+    return rel_parts[0] in {".agents", ".github"}
 
 
 def check_json_file(
@@ -351,24 +468,7 @@ def _lint_skill_file(
     if suffix == ".py":
         check_python_file(target, repo_root=repo_root, findings=findings, skipped=skipped, deadline=deadline)
     elif suffix == ".md":
-        run_optional_cmd(
-            "markdownlint-cli2",
-            [str(target)],
-            cwd=repo_root,
-            label="markdownlint-cli2",
-            findings=findings,
-            skipped=skipped,
-            deadline=deadline,
-        )
-        run_optional_cmd(
-            "textlint",
-            [str(target)],
-            cwd=repo_root,
-            label="textlint",
-            findings=findings,
-            skipped=skipped,
-            deadline=deadline,
-        )
+        check_markdown_file(target, repo_root=repo_root, findings=findings, skipped=skipped, deadline=deadline)
     elif suffix == ".sh":
         run_optional_cmd(
             "shellcheck",
@@ -404,6 +504,8 @@ def _lint_hook_file(
     suffix = target.suffix.lower()
     if suffix == ".py":
         check_python_file(target, repo_root=repo_root, findings=findings, skipped=skipped, deadline=deadline)
+    elif suffix == ".md":
+        check_markdown_file(target, repo_root=repo_root, findings=findings, skipped=skipped, deadline=deadline)
     elif suffix == ".sh":
         run_optional_cmd(
             "shellcheck",
@@ -483,6 +585,10 @@ def _dispatch_checks(
             skipped=skipped,
             deadline=deadline,
         )
+        return
+
+    if _is_repo_markdown_target(rel_parts, suffix):
+        check_markdown_file(target, repo_root=repo_root, findings=findings, skipped=skipped, deadline=deadline)
 
 
 def _format_findings_message(
