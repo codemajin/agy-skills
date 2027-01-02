@@ -130,12 +130,9 @@ def _find_node_extra_path(*, is_windows: bool) -> tuple[bool, str | None]:
     return False, None
 
 
-def _local_candidates(binary: str, repo_root: Path, *, is_windows: bool) -> list[Path] | None:
-    """Return repo-local / tool-dir candidates, or None to abort resolution."""
+def _local_candidates(binary: str, repo_root: Path, *, is_windows: bool) -> list[Path]:
+    """Return repo-local / tool-dir candidates for a linter binary."""
     if binary in _NODE_TOOLS:
-        node_available, _ = _find_node_extra_path(is_windows=is_windows)
-        if not node_available:
-            return None
         bin_name = f"{binary}.cmd" if is_windows else binary
         return [repo_root / "node_modules" / ".bin" / bin_name]
     if binary in {"ruff", "pyright"}:
@@ -147,6 +144,28 @@ def _local_candidates(binary: str, repo_root: Path, *, is_windows: bool) -> list
     return []
 
 
+def _resolve_binary_with_path(
+    binary: str,
+    repo_root: Path,
+    *,
+    is_windows: bool | None = None,
+) -> tuple[str | None, str | None]:
+    """Resolve a linter binary and optional extra PATH dir (e.g. mise shims)."""
+    if is_windows is None:
+        is_windows = os.name == "nt"
+    extra_path: str | None = None
+    if binary in _NODE_TOOLS:
+        node_available, extra_path = _find_node_extra_path(is_windows=is_windows)
+        if not node_available:
+            return None, None
+
+    for candidate in _local_candidates(binary, repo_root, is_windows=is_windows):
+        if _is_executable(candidate, is_windows=is_windows):
+            return str(candidate), extra_path
+
+    return shutil.which(binary), extra_path
+
+
 def resolve_binary(
     binary: str,
     repo_root: Path,
@@ -154,17 +173,8 @@ def resolve_binary(
     is_windows: bool | None = None,
 ) -> str | None:
     """Resolve a linter binary from repo-local tool dirs, GOPATH/bin, or PATH."""
-    if is_windows is None:
-        is_windows = os.name == "nt"
-    local_candidates = _local_candidates(binary, repo_root, is_windows=is_windows)
-    if local_candidates is None:
-        return None
-
-    for candidate in local_candidates:
-        if _is_executable(candidate, is_windows=is_windows):
-            return str(candidate)
-
-    return shutil.which(binary)
+    resolved, _ = _resolve_binary_with_path(binary, repo_root, is_windows=is_windows)
+    return resolved
 
 
 def _build_env(extra_path: str | None) -> dict[str, str] | None:
@@ -237,14 +247,13 @@ def run_optional_cmd(
     deadline: float,
 ) -> None:
     """Run an optional external linter if installed; otherwise log a setup hint."""
-    resolved = resolve_binary(binary, cwd)
+    resolved, extra_path = _resolve_binary_with_path(binary, cwd)
     if resolved is None:
         if binary not in skipped:
             skipped.append(binary)
             hint = INSTALL_HINTS.get(binary, f"Install '{binary}' (see DEVELOPMENT.md)")
             sys.stderr.write(f"[auto-lint] Optional linter '{binary}' not found; skipping {label}. Setup: {hint}.\n")
         return
-    extra_path = _find_node_extra_path(is_windows=os.name == "nt")[1] if binary in _NODE_TOOLS else None
     if extra_path:
         run_cmd([resolved, *args], cwd=cwd, label=label, findings=findings, deadline=deadline, extra_path=extra_path)
     else:

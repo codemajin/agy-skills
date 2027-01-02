@@ -513,7 +513,7 @@ class TestRunOptionalCmdIntegration:
         mocker: MockerFixture,
     ) -> None:
         resolved = r"C:\repo\.venv\Scripts\ruff.exe"
-        mocker.patch.object(auto_lint, "resolve_binary", autospec=True, return_value=resolved)
+        mocker.patch.object(auto_lint, "_resolve_binary_with_path", autospec=True, return_value=(resolved, None))
         run_cmd_spy = mocker.patch.object(auto_lint, "run_cmd", autospec=True)
         findings: list[tuple[str, str]] = []
         skipped: list[str] = []
@@ -543,7 +543,7 @@ class TestRunOptionalCmdIntegration:
         mocker: MockerFixture,
         capsys: pytest.CaptureFixture[str],
     ) -> None:
-        mocker.patch.object(auto_lint, "resolve_binary", autospec=True, return_value=None)
+        mocker.patch.object(auto_lint, "_resolve_binary_with_path", autospec=True, return_value=(None, None))
         run_cmd_spy = mocker.patch.object(auto_lint, "run_cmd", autospec=True)
         findings: list[tuple[str, str]] = []
         skipped: list[str] = []
@@ -571,10 +571,15 @@ class TestRunOptionalCmdIntegration:
         tmp_path: Path,
         mocker: MockerFixture,
     ) -> None:
-        resolved = str(tmp_path / "node_modules" / ".bin" / "markdownlint-cli2")
+        bin_name = "markdownlint-cli2.cmd" if os.name == "nt" else "markdownlint-cli2"
+        local_bin = _touch_file(tmp_path / "node_modules" / ".bin" / bin_name, executable=True)
         shims_dir = str(tmp_path / "mise" / "shims")
-        mocker.patch.object(auto_lint, "resolve_binary", autospec=True, return_value=resolved)
-        mocker.patch.object(auto_lint, "_find_node_extra_path", autospec=True, return_value=(True, shims_dir))
+        node_spy = mocker.patch.object(
+            auto_lint,
+            "_find_node_extra_path",
+            autospec=True,
+            return_value=(True, shims_dir),
+        )
         run_cmd_spy = mocker.patch.object(auto_lint, "run_cmd", autospec=True)
         findings: list[tuple[str, str]] = []
         skipped: list[str] = []
@@ -589,8 +594,9 @@ class TestRunOptionalCmdIntegration:
             deadline=999999.0,
         )
 
+        node_spy.assert_called_once()
         run_cmd_spy.assert_called_once_with(
-            [resolved, "README.md"],
+            [str(local_bin), "README.md"],
             cwd=tmp_path,
             label="markdownlint-cli2",
             findings=findings,
