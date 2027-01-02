@@ -41,13 +41,14 @@ agy plugin enable agy-skills
 agy plugin uninstall agy-skills
 ```
 
-## Included Skills (19)
+## Included Skills (20)
 
 ### Architecture, Design & Quality
 | Skill | Description |
 | :--- | :--- |
 | [`clean-architecture`](skills/clean-architecture/SKILL.md) | Dependency Rule, layer boundaries, component principles, packaging, and refactoring toward Clean Architecture |
 | [`coding-principles`](skills/coding-principles/SKILL.md) | SOLID, YAGNI, KISS, DRY, Law of Demeter, composition over inheritance, and clean code design across OOP and systems languages |
+| [`effective-reviews`](skills/effective-reviews/SKILL.md) | Structured 7-step code review workflow (48 items), risk-ordered reading, security pass, finding verification, and `scan_diff.py` |
 | [`naming-rule`](skills/naming-rule/SKILL.md) | Language-idiomatic naming conventions, casing/acronyms, semantic patterns, and naming review across 11 languages |
 | [`secure-coding`](skills/secure-coding/SKILL.md) | Defensive coding and security review covering injection, auth, crypto, secrets, frontend, LLM apps, supply chain, plus a static scanner |
 | [`test-design`](skills/test-design/SKILL.md) | Systematic test design across unit, integration, contract, E2E, and non-functional testing levels |
