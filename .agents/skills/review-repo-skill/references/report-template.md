@@ -44,7 +44,7 @@ Emit clean, self-contained GitHub-flavored Markdown so it can be posted directly
 - **Author Trust**: `<Self / Team / External>` (`<basis, e.g., OWNER on non-fork PR>`)
 - **Review Depth**: `full` / `lightweight`
 - **Targets / Categories**: `<active categories and touched paths; mark skill dirs public/internal>`
-- **Applied Perspectives**: `<comma-separated perspectives>` (Subagent execution: `parallel (pr-perspective-reviewer)` / `fallback (sequential)` / `skipped (lightweight)`)
+- **Applied Perspectives**: `<comma-separated perspectives>` (Subagent execution: `parallel` | `fallback-sequential` | `lightweight-skipped`)
 
 ### Claim Verification
 

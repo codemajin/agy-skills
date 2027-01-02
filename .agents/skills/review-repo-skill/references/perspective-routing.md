@@ -39,7 +39,7 @@ In `full` reviews, invoke `.agents/agents/pr-perspective-reviewer.md` (`TypeName
 
 - **Coordinator-owned checks**: Diff acquisition, `scan_diff.py`, Safety-Gate-permitted automated checks, the 5 `agy-skills` repository-specific checks, claim verification, and centralized candidate falsification/verification (`Items 27–32`) remain with the coordinator.
 - **Lightweight reviews**: Skip per-perspective subagent dispatch for small prose/typo-only diffs and record skipped perspectives under `Coverage`.
-- **Sequential fallback**: If `invoke_subagent` is unavailable in the runtime, execute each active row sequentially as an isolated read-only pass (loading only that row's entry references during its pass) and disclose `Subagent execution: Fallback (sequential)` under `Coverage`.
+- **Sequential fallback**: If `invoke_subagent` is unavailable in the runtime, execute each active row sequentially as an isolated read-only pass (loading only that row's entry references during its pass), record `Subagent execution: fallback-sequential` in the report header, and note the fallback reason under `Coverage -> Skipped / Skimmed`.
 
 ## Subagent Prompt & Candidate Output Contract
 
@@ -71,7 +71,7 @@ When multiple perspectives apply to the same file and produce competing recommen
 
 ### Safety Gate Rules
 
-- **Always safe (read-only diff text)**: `python3 skills/effective-reviews/scripts/scan_diff.py "$WORK/pr.diff"` (reads diff text only, stdlib-only, never executes repository code).
+- **Always safe (read-only diff text)**: `python3 skills/effective-reviews/scripts/scan_diff.py "$WORK/pr.diff"` (reads diff text only, stdlib-only, never executes repository code). For `External` PRs—or whenever `HEAD == headRefOid` and the PR modifies `skills/effective-reviews/scripts/scan_diff.py` or `.agents/skills/review-repo-skill/**`—invoke `scan_diff.py` from the trusted base commit (`git show <base_sha>:skills/effective-reviews/scripts/scan_diff.py | python3 - "$WORK/pr.diff"`) and read base-branch review-tooling files via `git show <base_sha>:<path>` (`effective-reviews: Item 38, Item 39`).
 - **Requires `Self` or `Team` trust AND `HEAD == headRefOid`**: All workspace-executing checks below (`check_skill.py`, `agy plugin validate`, `py_compile`, `ruff`, `pyright`, `pytest`, `check_py.py`, `scan_risky_patterns.py`, `actionlint`, `markdownlint-cli2`, `textlint`, `shellcheck`). Never run these on `External` PRs (`effective-reviews: Item 39`); record them under `Coverage -> Checks not run`.
 - Record any unavailable optional tool under `Coverage -> Checks not run` rather than failing the review.
 
@@ -86,7 +86,10 @@ When multiple perspectives apply to the same file and produce competing recommen
 
 - **All Diffs (Always Safe, Read-Only)**:
   ```bash
+  # Self/Team (when scan_diff.py is trusted):
   python3 skills/effective-reviews/scripts/scan_diff.py "$WORK/pr.diff"
+  # External PRs (or when HEAD == headRefOid and the PR modifies scan_diff.py):
+  git show <base_sha>:skills/effective-reviews/scripts/scan_diff.py | python3 - "$WORK/pr.diff"
   ```
 - **Skill Definitions & Docs**:
   ```bash

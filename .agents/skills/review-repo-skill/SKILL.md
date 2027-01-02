@@ -65,11 +65,13 @@ Do **not** fail or stop when no skill directory is touched—route the review us
 
 ### 2. Build Diff Overview, Extract Claims & Run Safety-Gated Automated Checks
 
-Capture the unified diff in a temporary directory and run `scan_diff.py` (reads diff text only; safe even for `External` PRs):
+Capture the unified diff in a temporary directory and run `scan_diff.py` (reads diff text only; safe even for `External` PRs when invoked from the trusted base commit):
 
 ```bash
 WORK=$(mktemp -d)
 git diff --no-ext-diff --no-textconv "$BASE...HEAD" > "$WORK/pr.diff"
+# For External PRs (or if the diff modifies scan_diff.py), run from the base commit:
+# git show "$BASE:skills/effective-reviews/scripts/scan_diff.py" | python3 - "$WORK/pr.diff"
 python3 skills/effective-reviews/scripts/scan_diff.py "$WORK/pr.diff"
 ```
 
@@ -93,7 +95,7 @@ For every active perspective mapped in [references/perspective-routing.md](refer
 - Spawn one subagent per activated domain perspective (`effective-skills`, `effective-python`, `coding-principles`, `naming-rule`, `test-design`).
 - Always spawn the **Independent Security Pass** subagent (`security-pass`, `effective-reviews: Item 21`), which reads `skills/effective-reviews/references/security-pass.md` and additionally loads `skills/secure-coding/` when Python, CI/configs, or untrusted input handling are touched.
 - Pass each subagent its assigned perspective, entry reference path(s), target file subset, `$WORK/pr.diff` (or SHA references), Author Trust Level, base-branch conventions summary, and relevant `scan_diff.py` signals using the prompt contract in `references/perspective-routing.md`. Do **not** share one perspective's findings with another (`Item 35`).
-- **Fallback**: If `invoke_subagent` is unavailable in the current runtime, execute each active perspective sequentially as an isolated read-only pass (loading only that perspective's references per pass) and record `Subagent execution: Fallback (sequential)` under **Coverage**.
+- **Fallback**: If `invoke_subagent` is unavailable in the current runtime, execute each active perspective sequentially as an isolated read-only pass (loading only that perspective's references per pass), set `Subagent execution: fallback-sequential` in the report header, and note the reason under **Coverage**.
 
 **Done when**: Every active perspective subagent (or fallback isolated pass) has returned its candidate findings, questions, pre-existing candidates, and files read.
 
